@@ -113,3 +113,19 @@ Format per entry: Task ID | Phase | Objective | Previous state | Changes | Files
 - **Not done (out of scope for Prompt 1):** routines, permissions/app role, Flask, frontend.
 - **Open owner decisions:** see `PROJECT_STATUS.md`.
 - **Commits:** see the following entry.
+
+## P1-COMMITS — Local commits for Master Prompt 1 (2026-10-21)
+
+Identity `ShivSamarpanK <shivsamarpank@gmail.com>` (user-configured). Subjects are 3–5 words with no AI attribution or trailers (bodies checked empty). **No remote is configured and nothing was pushed.**
+
+| Hash | Subject | Files |
+|---|---|---|
+| 2a70d7f | Add VanGuard master specification | RDBMS_MASTER_PLAN.md |
+| 37d439b | Create core database schema | database/schema.sql |
+| 7d7ed84 | Add reporting database views | database/views.sql |
+| beb91b7 | Add schema verification tests | database/test_queries.sql, database/test_integrity_disposable.sql |
+| c8ed1f3 | Record foundation audit and status | IMPLEMENTATION_AUDIT.md, PROJECT_STATUS.md, DATABASE_ROUTINE_CONTRACT.md |
+
+This entry itself is committed as "Log Prompt 1 commit hashes".
+
+**Next action for any agent:** start Master Prompt 2 only after reading `PROJECT_STATUS.md` → "Pending owner decisions". Re-run `database/test_queries.sql` against `VanGuard` first, and treat Prompt 1 as unverified until it shows 0-row diffs again.
