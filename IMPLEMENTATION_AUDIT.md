@@ -266,3 +266,20 @@ This entry itself is committed as "Log Prompt 1 commit hashes".
   - Result: V1-V7 and V10 diffs = 0 rows. V8: 0 business rows in 12 tables, risk_rule = 4.
 - **No demo data:** the application DB contains 0 business rows. Only the approved configuration exists.
 - **Not verified:** Flask/Psycopg integration (Prompt 3). There is no browser/UI testing (no frontend).
+
+## P2-COMMITS — Local commits for Master Prompt 2 (2026-10-21)
+
+Identity `ShivSamarpanK` (user-configured). Subjects are 3-5 words; bodies are empty, with no AI attribution or trailers. **No remote; nothing pushed.**
+
+| Hash | Subject | Files |
+|---|---|---|
+| 57b2daa | Add approved rule configuration | database/rule_config.sql |
+| 4c47db3 | Implement rule and read functions | database/functions.sql |
+| fad778e | Implement business write procedures | database/procedures.sql |
+| 6f48962 | Restrict runtime database permissions | database/permissions.sql |
+| c949f4d | Add engine and permission tests | database/test_engine_disposable.sql, database/test_runtime_role.sql, database/test_queries.sql |
+| d770e9a | Record engine audit and contract | IMPLEMENTATION_AUDIT.md, PROJECT_STATUS.md, DATABASE_ROUTINE_CONTRACT.md |
+
+Before committing, the repo was scanned and neither the admin password nor the app-role password is present. This entry is committed as "Log Prompt 2 commit hashes".
+
+**Next action for any agent:** read PROJECT_STATUS.md -> 'Open items' (master-data routines decision) before Prompt 3. Re-run database/test_queries.sql as admin and database/test_runtime_role.sql as vanguard_app first.
