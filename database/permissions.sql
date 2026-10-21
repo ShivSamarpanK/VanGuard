@@ -129,4 +129,13 @@ GRANT EXECUTE ON PROCEDURE public.sp_assign_analyst(BIGINT, BIGINT, BIGINT, TEXT
 GRANT EXECUTE ON PROCEDURE public.sp_add_investigation_action(BIGINT, BIGINT, TEXT, TEXT)    TO vanguard_app;
 GRANT EXECUTE ON PROCEDURE public.sp_update_case_status(BIGINT, TEXT, BIGINT, TEXT)          TO vanguard_app;
 
+-- Master data (approved 21 Oct 2026, audit P3-T0; defined in master_data.sql)
+GRANT EXECUTE ON PROCEDURE public.sp_create_customer(TEXT, TEXT, TEXT)                       TO vanguard_app;
+GRANT EXECUTE ON PROCEDURE public.sp_create_account(BIGINT, TEXT, TEXT, TEXT, NUMERIC)       TO vanguard_app;
+GRANT EXECUTE ON PROCEDURE public.sp_create_analyst(TEXT, TEXT, TEXT, TEXT)                  TO vanguard_app;
+GRANT EXECUTE ON PROCEDURE public.sp_create_merchant(TEXT, TEXT)                             TO vanguard_app;
+GRANT EXECUTE ON FUNCTION public.fn_get_customers(INTEGER, INTEGER)                          TO vanguard_app;
+GRANT EXECUTE ON FUNCTION public.fn_get_accounts(BIGINT, INTEGER, INTEGER)                   TO vanguard_app;
+GRANT EXECUTE ON FUNCTION public.fn_get_merchants(INTEGER, INTEGER)                          TO vanguard_app;
+
 COMMIT;
