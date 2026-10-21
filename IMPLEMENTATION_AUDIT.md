@@ -129,3 +129,140 @@ Identity `ShivSamarpanK <shivsamarpank@gmail.com>` (user-configured). Subjects a
 This entry itself is committed as "Log Prompt 1 commit hashes".
 
 **Next action for any agent:** start Master Prompt 2 only after reading `PROJECT_STATUS.md` → "Pending owner decisions". Re-run `database/test_queries.sql` against `VanGuard` first, and treat Prompt 1 as unverified until it shows 0-row diffs again.
+
+---
+
+## P2-T0 — Prompt 2 start: re-verification and owner decisions (2026-10-21)
+
+- **Phase:** Master Prompt 2 (PL/pgSQL business engine).
+- **Re-verification of Prompt 1:** ran `psql -d VanGuard -v ON_ERROR_STOP=1 -f database/test_queries.sql`. V1–V7 diffs = 0 rows. V8: 13 tables with 0 rows. V10: 0 routines and 0 triggers. Working tree clean at `9567f37`. **PASS.**
+- **Owner decisions (21 Oct 2026, via question prompts):**
+  1. **Rule spec approved** (all rules use only COMPLETED transactions; look-back window `[T.time − W, T.time]`):
+     - R1 CIRCULAR, W = 1440. T = A→B fires if completed B→C and C→A exist, C ∉ {A,B}, both ≠ T and both inside W. Order not required.
+     - R2 RAPID, W = 60, threshold 5. Count of the sender's completed outgoing transactions in W, including T, must be ≥ 5.
+     - R3 AMOUNT, threshold 3.0×, min history 5, no window. Baseline = AVG of the sender's completed outgoing amounts strictly before T. With < 5 prior transactions the rule is NOT EVALUATED (noted, 0 contribution).
+     - R4 UNUSUAL RELATIONSHIPS, W = 1440, threshold 3. A new counterparty is a receiver paid in W that the sender never paid before W began. Fires at ≥ 3.
+  2. **Weights 35/25/20/20 approved**, with the 4 RISK_RULE configuration rows to be inserted into VanGuard.
+  3. **Transaction types:** sp_process_transaction accepts **TRANSFER and PAYMENT only**. DEPOSIT/WITHDRAWAL/OTHER are rejected as not supported. The schema keeps all five.
+  4. **Assessment scope:** only COMPLETED transactions are assessed. Other statuses are stored without an assessment.
+  5. **Replay protection:** reference_code is **required** in sp_process_transaction and is the idempotency key. Same code + same payload → return the existing transaction (replayed). Same code + different payload → reject.
+  6. **Alert transition matrix approved:** OPEN→{UNDER_REVIEW, ESCALATED, CLOSED}; UNDER_REVIEW→{ESCALATED, RESOLVED, CLOSED}; ESCALATED→{UNDER_REVIEW, RESOLVED, CLOSED}; RESOLVED→{UNDER_REVIEW, CLOSED}; CLOSED is final. A same-status call is a no-op ('NO_CHANGE', no history). resolved_at is set on RESOLVED/CLOSED and cleared on reopen. If a case exists and an analyst is given, an investigation action is appended as well.
+  7. **Case transitions, no reopen:** OPEN→{IN_PROGRESS, CLOSED}; IN_PROGRESS→{OPEN, CLOSED}; CLOSED is final. A same-status call is an error. Closing does not touch the alert.
+  8. **Reassessment/downgrade:** existing alerts are **never** modified by reassessment, and level changes are noted in assessment_notes. At most one system alert per assessment, with alert_type = primary pattern at creation. A new alert is created only if none exists and the level is HIGH/CRITICAL.
+  9. **`fn_get_alert_status_history(p_alert_id BIGINT)` approved.**
+  10. **Dashboard "suspicious"** = HIGH + CRITICAL.
+  11. **sp_assess_transaction and sp_generate_aml_alert are internal only** (not granted to the app role).
+- **Status:** PASS (re-verification). Decisions recorded.
+
+## P2-T1 — Four AML rules (2026-10-21)
+
+- **Objective:** Implement the four approved detectors with deterministic SQL and no invented parameters.
+- **Previous state:** No routines. RISK_RULE empty.
+- **Changes:**
+  - `database/rule_config.sql` (new): the 4 approved RISK_RULE rows, idempotent via `ON CONFLICT (rule_name) DO NOTHING`.
+  - `database/functions.sql` (new): internal detectors `fn_rule_circular`, `fn_rule_rapid`, `fn_rule_amount_history`, `fn_rule_relationships`, plus `fn_evaluate_rule`, which gives a uniform per-rule result and the note for "not evaluated".
+  - All detectors look back only (`(time, id) <= (T.time, T.id)`, so ties are deterministic) and use COMPLETED transactions only.
+  - R2/R4 without a window or threshold, and R3 without a threshold, are reported as NOT EVALUATED rather than given default values.
+- **DB objects:** 5 internal functions (SECURITY INVOKER, `search_path = pg_catalog, public, pg_temp`).
+- **Tests (disposable DB, `test_engine_disposable.sql`):** PASS.
+  - R1: the closing leg fires (35 LOW); the earlier legs do not; a leg outside 1440 min does not; a PENDING leg does not. The summary lists the cycle IDs.
+  - R2: the 4th transaction does not fire; the 5th within 40 min fires; 4 inside the window does not; the 60-min boundary is inclusive.
+  - R3: 300 vs 100 fires; 299.99 does not; the baseline excludes T; 4 of 5 history gives NOT EVALUATED.
+  - R4: 2 new counterparties do not fire; 3 do; a counterparty paid before the window is not new.
+- **Status:** PASS.
+
+## P2-T2 — Scoring and reassessment (2026-10-21)
+
+- **Changes:**
+  - `fn_classify_risk_level`: the single definition of the bands.
+  - `sp_assess_transaction` (internal):
+    - one signal per fired rule; score = LEAST(100, sum); deterministic primary-pattern tie-break;
+    - the first run inserts the assessment; a reassessment updates the same row, increments `assessment_version`, and deletes and re-inserts the signals of that assessment;
+    - the `"TRANSACTION"` row is locked FOR UPDATE;
+    - an existing alert is never modified, and a level change is noted in `assessment_notes`.
+- **Tests:** PASS.
+  - Bands: 0, 19, 19.99, 20, 39, 40, 59, 60, 79, 80 and 100 classify correctly; -0.01, 100.01 and NULL are rejected.
+  - Multi-signal: 60 HIGH. Upgrade to 80 CRITICAL. A cap test gives 145 -> 100.
+  - Reassessment keeps the same assessment ID with versions 2->6, signals are not duplicated, and evidence is unchanged.
+  - Downgrade to 25 LOW leaves the alert's severity and status, the evidence, the 6 case actions and the 4 history rows intact.
+  - An upgrade without an existing alert gives MEDIUM (40) with no alert, then HIGH (60) with an alert created on version 3.
+  - **Concurrency (two real sessions, disposable DB `vanguard_test_p2c`):** session B waited about 2 s for A's lock, giving versions 7 then 8, still 2 signals and 1 alert.
+- **Status:** PASS.
+
+## P2-T3 — Write procedures (2026-10-21)
+
+- **Changes (`database/procedures.sql`, new):**
+  - Public (SECURITY DEFINER): `sp_process_transaction`, `sp_update_alert_status`, `sp_create_investigation_case`, `sp_assign_analyst`, `sp_add_investigation_action`, `sp_update_case_status`.
+  - Internal (SECURITY INVOKER): `sp_assess_transaction`, `sp_generate_aml_alert`.
+  - Outcomes are returned through OUT parameters. Errors use SQLSTATEs 22023, P0002, 55000, 0A000 and 23505. There is no COMMIT inside any procedure. **No statement touches `account.balance`.**
+- **Implementation choices (documented in the contract):**
+  - p_analyst_id in case creation is both opener and initial assignee.
+  - Assignment is logged as action_type OTHER (there is no ASSIGNED value).
+  - sp_add_investigation_action accepts only note-type actions.
+  - Assignment is refused on closed cases.
+  - recommended_action is NULL (no approved wording).
+  - `updated_at` is set by the procedures.
+- **Tests:** PASS.
+  - HIGH alert with 7 evidence rows, and no initial history row. No alerts for NORMAL/LOW/MEDIUM.
+  - Replay returns the same ID with replayed = t; a different payload is rejected with 23505.
+  - Validation: 15 bad inputs rejected and nothing stored. DEPOSIT, WITHDRAWAL and OTHER are rejected with 0A000. PENDING is stored without an assessment.
+  - Alert history: a no-op writes nothing; the transition matrix is enforced; history is recorded before any case exists; resolved_at is set and cleared correctly.
+  - Cases:
+    - an inactive analyst is refused; a duplicate creation returns the existing case;
+    - escalation adds an action; assign / re-assign behaves as specified;
+    - notes are appended; OPEN->IN_PROGRESS->CLOSED works;
+    - CLOSED is final; closing does not touch the alert; actions are append-only.
+  - **Rollback (an injected trigger failure, test DB only):**
+    - a failed process call left no transaction, assessment or alert, and the same submission then succeeded;
+    - a failed reassessment left the version and signals unchanged.
+  - **Concurrency:** a concurrent replay of `RACE-1` produced 1 row (B: replayed = t); concurrent case creation produced 1 case and 1 CASE_OPENED action.
+  - Balances: every account was unchanged after all operations.
+- **Status:** PASS.
+
+## P2-T4 — Read functions (2026-10-21)
+
+- **Changes (`database/functions.sql`):**
+  - 17 public SECURITY DEFINER STABLE functions: all of Section 9.1 except the optional `fn_get_risk_rules` (rule management not approved), plus the approved `fn_get_alert_status_history`.
+  - Paging helpers `fn_check_limit` (NULL->50, range 1-500) and `fn_check_offset`. `fn_check_search` escapes LIKE wildcards.
+  - Unknown IDs return zero rows.
+- **Tests:** PASS.
+  - Status, level, time, assignee and priority filters; disjoint pagination; invalid filter, limit and offset values rejected.
+  - Search by reference, account, numeric ID and alert type. `%` and `_` match literally. A blank search is rejected.
+  - Empty states for unknown IDs. Analysts are active-only by default.
+  - Dashboard and distribution counts match the tables.
+- **Status:** PASS.
+
+## P2-T5 — Database security (2026-10-21)
+
+- **Changes (`database/permissions.sql`, new):**
+  - Roles `vanguard_owner` (NOLOGIN) and `vanguard_app` (LOGIN, no superuser/createdb/createrole). Both are cluster-wide and were first created by the disposable test runs.
+  - Every table, view, sequence and routine in `public` is owned by `vanguard_owner`.
+  - REVOKE ALL on the database from PUBLIC with GRANT CONNECT to the app; REVOKE ALL on schema public from PUBLIC with USAGE for both roles; revoke on all tables, sequences and routines.
+  - Database-wide ALTER DEFAULT PRIVILEGES revoking routine EXECUTE from PUBLIC.
+  - EXECUTE granted on exactly 23 routines.
+  - **Bug found and fixed during testing:** the first draft used `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ...`, which cannot remove the global PUBLIC default. It was changed to the database-wide form, and a test proves that a newly created function is not executable by the app.
+- **App DB install (`VanGuard`):** functions, procedures, permissions and rule_config all applied with ON_ERROR_STOP -> OK. The 4 rule rows were verified.
+- **App role password:** a random value was generated and set with ALTER ROLE. It is stored only in `%APPDATA%\postgresql\pgpass.conf` (outside the repo), was never printed, and is not in any file in Git.
+- **Tests:**
+  - Disposable DB, as the app via SET ROLE:
+    - 17 denials (42501): tables, views, INSERT/UPDATE/DELETE, internal routines, sequences, CREATE;
+    - the app can execute exactly the 23 approved routines and has no table/view privileges;
+    - every object is owned by vanguard_owner; SECURITY DEFINER = granted;
+    - every routine pins its search_path; neither role is a superuser.
+  - **Real login as `vanguard_app` on `VanGuard`** (`database/test_runtime_role.sql`): **38/38 PASS**. All 17 read functions work. All 6 procedures are executable (validation errors only, no writes). 11 direct-SQL and internal-routine denials. The dashboard is all zeros, the distribution is 5 zeros, and the lists are empty.
+- **Status:** PASS.
+
+## P2-T6 — Test runs and handoff (2026-10-21)
+
+- **Disposable databases used (all dropped afterwards; pg_database lists only postgres, VanGuard and the templates):**
+  - `vanguard_test_smoke` (install/smoke);
+  - `vanguard_test_p2` (full suite). The first attempt hit an SQL error in the test script, `*` including the generate_series column; it was fixed by aliasing, and the DB was recreated;
+  - `vanguard_test_p2c` (suite + concurrency races);
+  - `vanguard_test_p1r` (Prompt 1 integrity suite re-run: **113/113 PASS**).
+- **Engine suite:** `database/test_engine_disposable.sql` gave **163 tests, 163 PASS, 0 FAIL** (twice: in p2 and in p2c). Every error-expecting test was checked by message, not only by SQLSTATE.
+- **Catalog verification on `VanGuard`:** `test_queries.sql` was updated:
+  - V8 now expects risk_rule = 4 configuration rows;
+  - V10 is now a 34-routine inventory diff plus a user-trigger check.
+  - Result: V1-V7 and V10 diffs = 0 rows. V8: 0 business rows in 12 tables, risk_rule = 4.
+- **No demo data:** the application DB contains 0 business rows. Only the approved configuration exists.
+- **Not verified:** Flask/Psycopg integration (Prompt 3). There is no browser/UI testing (no frontend).

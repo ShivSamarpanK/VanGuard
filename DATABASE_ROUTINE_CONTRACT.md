@@ -1,84 +1,112 @@
 # VanGuard — Database Routine Contract
 
-**Status of every routine below: PLANNED (not implemented).** No function, procedure or trigger exists in the database after Prompt 1. Verified by catalog query V10 in `database/test_queries.sql`.
+**Status: IMPLEMENTED and VERIFIED in Master Prompt 2 (2026-10-21).** All routines below exist in the `VanGuard` database. Verification:
+- `database/test_engine_disposable.sql`: 163/163 PASS in a disposable DB.
+- Concurrency races: PASS.
+- `database/test_runtime_role.sql`: 38/38 PASS, logged in as `vanguard_app` on `VanGuard`.
 
-Source: `RDBMS_MASTER_PLAN.md` Sections 9, 10 and 20. Names come from the plan. Argument types follow the plan where it gives them. Anything marked **TBD** is decided in Prompt 2 and must be written back here before any caller uses it.
+Sources: `RDBMS_MASTER_PLAN.md` Sections 9, 10, 11 and 20, plus owner decisions in `IMPLEMENTATION_AUDIT.md` entry **P2-T0**.
 
-## 1. Global rules for all routines
+## 1. How Flask (Prompt 3) must call the database
 
 | Rule | Detail |
 |---|---|
-| Gateway | Frontend → Flask → Psycopg 3 → **routine** → tables/views. Flask never touches tables or views directly (Section 20.2). |
-| Reads | `SELECT * FROM fn_...(...)`, which returns a stable `RETURNS TABLE(...)` shape and a genuine empty result when there is no data. |
-| Writes | `CALL sp_...(...)`. The outcome is reported through documented OUT parameters or a documented exception. Flask must not infer success merely because no exception was raised. |
-| Atomicity | One transaction boundary per business operation. No mid-operation COMMIT inside nested procedure calls. |
-| Permissions (planned, Prompt 2) | Runtime role `vanguard_app`: `EXECUTE` on approved routines only, plus `USAGE` on the schema. No SELECT/INSERT/UPDATE/DELETE on business tables. No SELECT on views. SECURITY INVOKER vs DEFINER is **TBD** in Prompt 2. If DEFINER is chosen, routines get a fixed `search_path` and schema-qualified names. |
-| Monitoring only | No routine may debit or credit `account.balance` (Section 20.3.2). |
-| No demo data | No routine inserts seed or demo rows. Empty database → empty results / zeros. |
+| Gateway | Frontend → Flask → Psycopg 3 → **routine below** → tables/views. No direct table/view SQL. It is denied by grants anyway. |
+| Connect as | `vanguard_app` to database **`VanGuard`** (mixed case). The password lives in the local `.env` / pgpass, never in Git. |
+| Reads | `SELECT * FROM public.fn_...(%s, ...)` with parameters only. |
+| Writes | `CALL public.sp_...(%s, ..., NULL, NULL, ...)`, passing `NULL` for each OUT parameter. `CALL` returns **one row** holding the OUT values, and Flask must read that row (Section 9.2: never infer success from the absence of an exception). |
+| Transactions | One `CALL` = one business operation. Commit after a successful CALL; roll back on an exception. Procedures contain no COMMIT/ROLLBACK. |
+| Not found | Detail/list read functions return **zero rows** for unknown IDs (render 404 / empty state). Procedures raise `P0002`. |
+| Security | Public routines are `SECURITY DEFINER`, owned by `vanguard_owner` (NOLOGIN), with `search_path = pg_catalog, public, pg_temp`, and every object is schema-qualified. Internal routines are `SECURITY INVOKER` and **not** granted. |
 
-## 2. Read functions (PLANNED)
+### Error codes (SQLSTATE) raised by VanGuard routines
 
-| Function | Arguments | Output (planned columns) | Depends on | Flask route (Section 10) |
-|---|---|---|---|---|
-| `fn_get_dashboard_summary()` | none | one row: total_transactions, assessed_transactions, suspicious_transactions*, open_alerts, high_critical_alerts, open_cases (BIGINT) | `"TRANSACTION"`, `risk_assessment`, `aml_alert`, `investigation_case` | `GET /` |
-| `fn_get_recent_transactions(p_limit INTEGER)` | p_limit | rows of `vw_transaction_risk_summary` columns | `vw_transaction_risk_summary` | `GET /` |
-| `fn_get_recent_alerts(p_limit INTEGER)` | p_limit | rows of `vw_alert_overview` columns | `vw_alert_overview` | `GET /` |
-| `fn_get_risk_distribution()` | none | suspicion_level TEXT, level_order INTEGER, assessment_count BIGINT | `vw_risk_distribution` | `GET /` |
-| `fn_get_transactions(p_status TEXT, p_level TEXT, p_from TIMESTAMPTZ, p_to TIMESTAMPTZ, p_limit INTEGER, p_offset INTEGER)` | filters + paging | `vw_transaction_risk_summary` columns | `vw_transaction_risk_summary` | `GET /transactions` |
-| `fn_search_transactions(p_search TEXT, p_limit INTEGER, p_offset INTEGER)` | search text + paging | `vw_transaction_risk_summary` columns. Matches transaction ID (safe numeric cast), reference_code and account number. | `vw_transaction_risk_summary` | `GET /transactions/search` |
-| `fn_get_transaction_details(p_transaction_id BIGINT)` | id | transaction, sender/receiver, assessment, primary alert summary (TBD) | `"TRANSACTION"`, `account`, `risk_assessment`, `aml_alert` | `GET /transactions/<id>` |
-| `fn_get_transaction_signals(p_transaction_id BIGINT)` | id | signal_id, rule_id, rule_name, rule_type, signal_type, description, score_contribution, detected_at, evidence_summary | `risk_signal`, `risk_rule`, `risk_assessment` | `GET /transactions/<id>` |
-| `fn_get_alerts(p_status TEXT, p_severity TEXT, p_limit INTEGER, p_offset INTEGER)` | filters + paging | `vw_alert_overview` columns | `vw_alert_overview` | `GET /alerts` |
-| `fn_search_alerts(p_search TEXT, p_limit INTEGER, p_offset INTEGER)` | search + paging | `vw_alert_overview` columns | `vw_alert_overview` | `GET /alerts/search` |
-| `fn_get_alert_details(p_alert_id BIGINT)` | id | alert, transaction, assessment summary | `vw_alert_overview`, `aml_alert` | `GET /alerts/<id>` |
-| `fn_get_alert_evidence(p_alert_id BIGINT)` | id | evidence rows + source transaction details | `evidence`, `"TRANSACTION"`, `analyst` | `GET /alerts/<id>` |
-| `fn_get_investigation_cases(p_status TEXT, p_priority TEXT, p_assigned_to BIGINT, p_limit INTEGER, p_offset INTEGER)` | filters + paging | `vw_case_overview` columns | `vw_case_overview` | `GET /cases` |
-| `fn_get_case_details(p_case_id BIGINT)` | id | case, alert, transaction, assigned analyst | `vw_case_overview`, `"TRANSACTION"` | `GET /cases/<id>` |
-| `fn_get_case_action_history(p_case_id BIGINT)` | id | action rows in chronological order, with analyst name | `investigation_action`, `analyst` | `GET /cases/<id>` |
-| `fn_get_analysts()` | TBD (optional active-only flag) | analyst_id, full_name, role, department, status | `analyst` | `GET /cases/<id>` |
-| `fn_get_risk_rules()` *(optional MVP)* | none | rule configuration rows | `risk_rule` | `GET /rules` (optional) |
-
-\* The exact definition of "suspicious" for the dashboard count is TBD in Prompt 2. One candidate is suspicion_level HIGH/CRITICAL, matching alert eligibility. It must be approved.
-
-### 2.1 PROPOSED — requires owner approval before it is created
-
-| Function | Arguments | Output | Depends on | Route |
-|---|---|---|---|---|
-| `fn_get_alert_status_history(p_alert_id BIGINT)` | alert id | history_id BIGINT, old_status VARCHAR(30), new_status VARCHAR(30), changed_at TIMESTAMPTZ, changed_by BIGINT, changed_by_name VARCHAR(150), reason TEXT, ordered by changed_at, history_id | `alert_status_history`, `analyst` (LEFT JOIN) | `GET /alerts/<id>` (same page as alert details) |
-
-Supported by index `ix_alert_status_history_alert_time (alert_id, changed_at)`. **Not created.** It waits for the owner's approval of this signature (Section 20.3.5).
-
-## 3. Write procedures (PLANNED)
-
-| Procedure | Arguments (plan) | Outcome (TBD in Prompt 2) | Business rules recorded so far | Route |
-|---|---|---|---|---|
-| `sp_process_transaction(...)` | TBD: sender, receiver, merchant, amount, currency, type, time, status, reference_code | OUT transaction_id, risk_score, suspicion_level, alert_created | Validate and insert, then assess, all atomically. **Never changes balances.** Replaying the same submission must not silently create a duplicate transaction. **BLOCKED for DEPOSIT/WITHDRAWAL/OTHER workflow until the owner decides** (§5 below). | `POST /transactions/new` |
-| `sp_assess_transaction(p_transaction_id BIGINT, ...)` | id (+TBD) | OUT assessment_id, version, score, level | Evaluates enabled rules, with one signal per rule (enforced by `uq_risk_signal_assessment_rule`). Score = LEAST(100, Σ contributions). Bands: NORMAL 0–19, LOW 20–39, MEDIUM 40–59, HIGH 60–79, CRITICAL 80–100. A reassessment keeps the same assessment_id, increments `assessment_version`, atomically replaces the current signals, locks against concurrent runs, and preserves cases, actions and analyst-authored evidence. | internal |
-| `sp_generate_aml_alert(p_transaction_id BIGINT, p_assessment_id BIGINT, ...)` | ids (+TBD) | OUT alert_id / created flag | New alerts only for **HIGH/CRITICAL**. Duplicates are blocked by `uq_aml_alert_assessment_type`. The alert/assessment transaction match is enforced by the composite FK. | internal |
-| `sp_update_alert_status(p_alert_id BIGINT, p_new_status TEXT, p_analyst_id BIGINT, p_remarks TEXT)` | as listed | TBD | Updates `aml_alert` and appends `alert_status_history` **atomically**. A no-op (same status) writes no history row (also enforced by CHECK). Works before a case exists. Allowed transitions are **TBD (needs approval)**. | `POST /alerts/<id>/status` |
-| `sp_create_investigation_case(p_alert_id BIGINT, p_analyst_id BIGINT, p_priority TEXT, p_summary TEXT, ...)` | as listed | OUT case_id | At most one case per alert (`uq_investigation_case_alert`). Records the initial `CASE_OPENED` action. Must not assign an inactive analyst. | `POST /alerts/<id>/case` |
-| `sp_assign_analyst(p_case_id BIGINT, p_analyst_id BIGINT, p_performed_by BIGINT, p_remarks TEXT)` | as listed | TBD | Active analysts only. Appends an action. | `POST /cases/<id>/assign` |
-| `sp_add_investigation_action(p_case_id BIGINT, p_analyst_id BIGINT, p_action_type TEXT, p_remarks TEXT, ...)` | as listed | OUT action_id | Append-only. Never edits old actions. | `POST /cases/<id>/actions` |
-| `sp_update_case_status(p_case_id BIGINT, p_new_status TEXT, p_analyst_id BIGINT, p_remarks TEXT)` | as listed | TBD | Validates the transition. Sets/clears `closed_at` consistently with `ck_investigation_case_closed_state`. Appends an action. Closing a case does **not** close its alert. | `POST /cases/<id>/status` |
-| `sp_set_risk_rule_status(...)`, `sp_update_risk_rule(...)` | optional | — | Optional feature. Not approved for implementation (Section 20.3.7). | `/rules` (optional) |
-
-## 4. Reporting views (implemented, internal only)
-
-Created in `database/views.sql` and verified in Prompt 1. They are **not** granted to the runtime role. Read functions may use them.
-
-| View | Grain | Planned consumers |
+| SQLSTATE | Meaning | Suggested HTTP mapping (Prompt 3) |
 |---|---|---|
-| `vw_transaction_risk_summary` | 1 row per transaction (LEFT JOIN current assessment) | fn_get_recent_transactions, fn_get_transactions, fn_search_transactions |
-| `vw_alert_overview` | 1 row per alert (+ transaction, assessment, optional case) | fn_get_recent_alerts, fn_get_alerts, fn_search_alerts, fn_get_alert_details |
-| `vw_case_overview` | 1 row per case (+ alert, optional analyst) | fn_get_investigation_cases, fn_get_case_details |
-| `vw_risk_distribution` | 5 rows, one per suspicion level, zero counts included | fn_get_risk_distribution |
+| `22023` | Invalid input value (missing field, bad enum, bad amount, bad paging) | 400 / form error |
+| `P0002` | Referenced row not found | 404 |
+| `55000` | Invalid state or transition (e.g. closed case, inactive analyst, disallowed status change) | 409 / form error |
+| `0A000` | Transaction type not supported (DEPOSIT/WITHDRAWAL/OTHER) | 400 / form error |
+| `23505` | reference_code already used by a *different* transaction | 409 |
+| `42501` | Permission denied (direct SQL or internal routine) | 500, a programming error |
 
-## 5. Undecided / policy items affecting routines
+## 2. Read functions (public, granted to `vanguard_app`)
 
-1. **Transaction-type workflow: UNDECIDED** (Section 20.3.1). The schema keeps TRANSFER, PAYMENT, DEPOSIT, WITHDRAWAL and OTHER, with mandatory sender and receiver and sender ≠ receiver. No counterparty convention (e.g. a system account) is assumed. Any routine path that depends on it is BLOCKED.
-2. **Risk downgrade on reassessment** (Section 20.3.4): reassessment must **not** silently close, delete, reopen or modify analyst-managed alerts when the level drops. How an existing alert's severity is handled after an upgrade or downgrade is **unresolved** and must go to the owner.
-3. **Alert status transition matrix:** not defined in the plan. It needs owner approval before `sp_update_alert_status` is implemented.
-4. **Case status transition matrix** (e.g. whether CLOSED can be reopened): not defined. Needs approval.
-5. **`updated_at` maintenance** on `risk_rule`, `aml_alert` and `investigation_case`: set by procedures, or by an explicitly designed trigger (Section 2 allows such a trigger only if explicitly designed). Decide in Prompt 2.
-6. **RISK_RULE configuration rows:** no weights or thresholds are inserted. The owner must approve parameter values (Section 20.4). Section 3's example weights are explicitly "not mandatory".
-7. **Initial alert status:** creating an alert (status OPEN) writes **no** history row. History records real transitions only (owner decision, 21 Oct 2026).
+Paging: `p_limit` NULL → 50, allowed 1–500. `p_offset` NULL → 0, must be ≥ 0. Filter parameters: NULL means "any", and invalid values raise 22023. Search text: required, trimmed, at most 100 characters. `%` and `_` are matched literally, and a whole-number text also matches IDs.
+
+| Function | Returns (columns) | Order | Route (Section 10) |
+|---|---|---|---|
+| `fn_get_dashboard_summary()` | total_transactions, assessed_transactions, suspicious_transactions (HIGH+CRITICAL), open_alerts (OPEN/UNDER_REVIEW/ESCALATED), high_critical_alerts (unresolved HIGH/CRITICAL), open_cases (OPEN/IN_PROGRESS), all BIGINT, exactly 1 row | — | `GET /` |
+| `fn_get_recent_transactions(p_limit INTEGER)` | **TxRow** (below) | newest transaction_time, id | `GET /` |
+| `fn_get_recent_alerts(p_limit INTEGER)` | **AlertRow** | newest created, id | `GET /` |
+| `fn_get_risk_distribution()` | suspicion_level TEXT, level_order INTEGER, assessment_count BIGINT. Always 5 rows. | level_order | `GET /` |
+| `fn_get_transactions(p_status TEXT, p_level TEXT, p_from TIMESTAMPTZ, p_to TIMESTAMPTZ, p_limit INTEGER, p_offset INTEGER)` | **TxRow** | newest first | `GET /transactions` |
+| `fn_search_transactions(p_search TEXT, p_limit INTEGER, p_offset INTEGER)` | **TxRow**. Matches ID, reference_code, or sender/receiver account number. | newest first | `GET /transactions/search` |
+| `fn_get_transaction_details(p_transaction_id BIGINT)` | transaction_id, reference_code, transaction_type, transaction_status, amount, currency_code, transaction_time, created_at, sender_account_id, sender_account_number, sender_customer_id, sender_customer_name, receiver_account_id, receiver_account_number, receiver_customer_id, receiver_customer_name, merchant_id, merchant_name, assessment_id, risk_score, suspicion_level, primary_pattern, recommended_action, assessment_version, assessed_at, assessment_notes, alert_id, alert_type, alert_severity, alert_status (earliest alert), alert_count. 0 or 1 row. | — | `GET /transactions/<id>` |
+| `fn_get_transaction_signals(p_transaction_id BIGINT)` | signal_id, rule_id, rule_name, rule_type, signal_type, description, score_contribution, detected_at, evidence_summary | contribution desc | `GET /transactions/<id>` |
+| `fn_get_alerts(p_status TEXT, p_severity TEXT, p_limit INTEGER, p_offset INTEGER)` | **AlertRow** | newest first | `GET /alerts` |
+| `fn_search_alerts(p_search TEXT, p_limit INTEGER, p_offset INTEGER)` | **AlertRow**. Matches alert ID, transaction ID, title or alert_type. | newest first | `GET /alerts/search` |
+| `fn_get_alert_details(p_alert_id BIGINT)` | alert_id, alert_type, severity, alert_status, title, description, created_at, resolved_at, updated_at, transaction_id, reference_code, amount, currency_code, transaction_time, sender_account_number, receiver_account_number, assessment_id, risk_score, suspicion_level, primary_pattern, assessment_version, case_id, case_status. 0 or 1 row. | — | `GET /alerts/<id>` |
+| `fn_get_alert_evidence(p_alert_id BIGINT)` | evidence_id, evidence_type, description, evidence_data JSONB, recorded_by, recorded_by_name, created_at, source_transaction_id, source_reference_code, source_amount, source_currency_code, source_transaction_time, source_sender_account_number, source_receiver_account_number | evidence_id | `GET /alerts/<id>` |
+| `fn_get_alert_status_history(p_alert_id BIGINT)` **(approved 21 Oct 2026)** | history_id, old_status, new_status, changed_at, changed_by, changed_by_name, reason | changed_at, history_id | `GET /alerts/<id>` |
+| `fn_get_investigation_cases(p_status TEXT, p_priority TEXT, p_assigned_to BIGINT, p_limit INTEGER, p_offset INTEGER)` | **CaseRow** | newest opened first | `GET /cases` |
+| `fn_get_case_details(p_case_id BIGINT)` | case_id, case_status, priority, case_summary, opened_at, closed_at, updated_at, alert_id, alert_title, alert_type, alert_severity, alert_status, transaction_id, reference_code, amount, currency_code, transaction_time, risk_score, suspicion_level, assigned_to, assigned_analyst_name, assigned_analyst_status. 0 or 1 row. | — | `GET /cases/<id>` |
+| `fn_get_case_action_history(p_case_id BIGINT)` | action_id, action_type, remarks, previous_status, new_status, action_time, performed_by, performed_by_name | action_time, action_id | `GET /cases/<id>` |
+| `fn_get_analysts(p_active_only BOOLEAN DEFAULT TRUE)` | analyst_id, full_name, email, role, department, status | full_name | `GET /cases/<id>` |
+
+- **TxRow** = transaction_id, reference_code, transaction_type, transaction_status, amount, currency_code, transaction_time, sender_account_id, sender_account_number, receiver_account_id, receiver_account_number, merchant_id, merchant_name, assessment_id, risk_score, suspicion_level, primary_pattern, assessment_version, assessed_at. The assessment columns are NULL when the transaction is unassessed.
+- **AlertRow** = alert_id, alert_type, severity, alert_status, title, alert_created_at, resolved_at, alert_updated_at, transaction_id, amount, currency_code, transaction_time, sender_account_id, receiver_account_id, assessment_id, risk_score, suspicion_level, case_id, case_status.
+- **CaseRow** = case_id, case_status, priority, case_summary, opened_at, closed_at, case_updated_at, alert_id, alert_title, alert_severity, alert_status, transaction_id, assigned_to, assigned_analyst_name, assigned_analyst_status.
+
+`fn_get_risk_rules()` (optional in Section 9) is **not implemented**. Rule management is not approved (Section 20.3.7).
+
+## 3. Write procedures (public, granted to `vanguard_app`)
+
+| Procedure | IN parameters | OUT parameters (returned as one row) | Rules | Route |
+|---|---|---|---|---|
+| `sp_process_transaction` | p_sender_account_id BIGINT, p_receiver_account_id BIGINT, p_merchant_id BIGINT (nullable), p_amount NUMERIC, p_currency_code TEXT (NULL→'INR'), p_transaction_type TEXT, p_transaction_time TIMESTAMPTZ (NULL→now), p_status TEXT (NULL→'PENDING'), p_reference_code TEXT (**required**) | p_transaction_id BIGINT, p_replayed BOOLEAN, p_assessment_id BIGINT, p_risk_score NUMERIC(5,2), p_suspicion_level VARCHAR(20), p_alert_id BIGINT, p_alert_created BOOLEAN | Only **TRANSFER/PAYMENT** (else 0A000). Amount > 0 with ≤ 2 decimals. Accounts and merchant must exist. Only **COMPLETED** transactions are assessed; others return NULL score/level. **Replay:** same reference + same payload → existing result, `p_replayed = true`, nothing written. Same reference + different payload → 23505. **Never changes balances.** Flask must generate a unique reference per form submission. | `POST /transactions/new` |
+| `sp_update_alert_status` | p_alert_id BIGINT, p_new_status TEXT, p_analyst_id BIGINT (nullable), p_remarks TEXT (nullable) | p_outcome TEXT ('UPDATED' / 'NO_CHANGE'), p_history_id BIGINT | Matrix: OPEN→{UNDER_REVIEW, ESCALATED, CLOSED}; UNDER_REVIEW→{ESCALATED, RESOLVED, CLOSED}; ESCALATED→{UNDER_REVIEW, RESOLVED, CLOSED}; RESOLVED→{UNDER_REVIEW, CLOSED}; CLOSED is final (55000). Same status → NO_CHANGE with no history. A real change updates the alert and appends `alert_status_history` atomically, works before any case exists, sets resolved_at on RESOLVED/CLOSED and clears it on reopen. With a case and an analyst it also appends an action (ALERT_ESCALATED or STATUS_CHANGED). | `POST /alerts/<id>/status` |
+| `sp_create_investigation_case` | p_alert_id BIGINT, p_analyst_id BIGINT (opens the case and becomes the initial assignee; must be ACTIVE), p_priority TEXT, p_summary TEXT (nullable) | p_case_id BIGINT, p_created BOOLEAN | At most one case per alert. A repeat returns the existing case with `p_created = false` and writes nothing. Appends CASE_OPENED. The alert is locked, so concurrent requests are safe. | `POST /alerts/<id>/case` |
+| `sp_assign_analyst` | p_case_id BIGINT, p_analyst_id BIGINT, p_performed_by BIGINT, p_remarks TEXT (nullable) | p_outcome TEXT ('ASSIGNED' / 'NO_CHANGE'), p_action_id BIGINT | The assignee must be ACTIVE (55000). The case must not be CLOSED (55000). Appends an action of type `OTHER`, because the schema has no ASSIGNED action type. | `POST /cases/<id>/assign` |
+| `sp_add_investigation_action` | p_case_id BIGINT, p_analyst_id BIGINT, p_action_type TEXT, p_remarks TEXT (required) | p_action_id BIGINT | Allowed types: TRANSACTION_REVIEWED, EVIDENCE_ADDED, NOTE_ADDED, OTHER. Status-related types are written only by their dedicated procedures. Append-only. Allowed on closed cases. | `POST /cases/<id>/actions` |
+| `sp_update_case_status` | p_case_id BIGINT, p_new_status TEXT, p_analyst_id BIGINT, p_remarks TEXT (nullable) | p_action_id BIGINT | Matrix: OPEN→{IN_PROGRESS, CLOSED}; IN_PROGRESS→{OPEN, CLOSED}; CLOSED is final. Same status is an error (55000). CLOSED sets closed_at and appends CASE_CLOSED; other changes append STATUS_CHANGED. **Never closes the alert.** | `POST /cases/<id>/status` |
+
+Example (Psycopg 3):
+```python
+cur.execute("CALL public.sp_process_transaction(%s,%s,%s,%s,%s,%s,%s,%s,%s, NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
+            (sender, receiver, merchant, amount, currency, tx_type, tx_time, status, reference))
+(transaction_id, replayed, assessment_id, risk_score, level, alert_id, alert_created) = cur.fetchone()
+```
+
+## 4. Internal routines (NOT granted to `vanguard_app`)
+
+| Routine | Purpose |
+|---|---|
+| `sp_assess_transaction(IN p_transaction_id BIGINT, OUT p_assessment_id, OUT p_assessment_version, OUT p_risk_score, OUT p_suspicion_level, OUT p_alert_id, OUT p_alert_created)` | Evaluates enabled rules (one signal per rule). Score = LEAST(100, Σ weights of fired rules). Level comes from `fn_classify_risk_level`. Primary pattern = highest contribution, with ties broken Circular > Rapid > Amount > Relationships, or 'NONE'. The first run inserts the assessment. **A reassessment updates the same row, increments assessment_version and replaces its signals.** The transaction row is locked (`FOR UPDATE`). Then it applies the alert policy. Admin-only entry point for reassessment (owner decision). |
+| `sp_generate_aml_alert(IN p_transaction_id BIGINT, IN p_assessment_id BIGINT, OUT p_alert_id, OUT p_alert_created)` | Creates **one** alert per assessment, only for HIGH/CRITICAL: alert_type = primary pattern, severity = level. Evidence = 1 TRANSACTION_RECORD row plus one row per related transaction for each fired rule (CIRCULAR_FLOW / RAPID_MOVEMENT / AMOUNT_ANOMALY / ACCOUNT_RELATIONSHIP), with details in evidence_data. An existing alert is returned **unchanged**. |
+| `fn_classify_risk_level(NUMERIC)` | The only definition of the bands: NORMAL 0–19.99, LOW 20–39.99, MEDIUM 40–59.99, HIGH 60–79.99, CRITICAL 80–100. |
+| `fn_evaluate_rule(BIGINT, BIGINT)` | Uniform result for one rule: evaluated, fired, contribution, description, summary, related IDs, details JSONB, note. |
+| `fn_rule_circular`, `fn_rule_rapid`, `fn_rule_amount_history`, `fn_rule_relationships` | The four detectors (spec in audit P2-T0). |
+| `fn_check_limit`, `fn_check_offset`, `fn_check_search` | Input validation for the read functions. |
+
+## 5. Rule configuration in `VanGuard` (approved; `database/rule_config.sql`)
+
+| rule_id | Rule | Weight | Threshold | Window (min) | Min history |
+|---|---|---|---|---|---|
+| 1 | Circular transaction (3 accounts) | 35 | — | 1440 | 0 |
+| 2 | Rapid fund movement | 25 | 5 transactions | 60 | 0 |
+| 3 | Unusual transaction amount | 20 | 3.0 × baseline | none (all history) | 5 |
+| 4 | Unusual account relationships | 20 | 3 new counterparties | 1440 | 0 |
+
+With these weights a single rule gives at most 35 (LOW). An alert needs ≥ 60, which takes at least two rules (e.g. circular + rapid = 60 HIGH). All four together give 100 (CRITICAL).
+
+## 6. Recorded policies and remaining limits
+
+1. **Transaction types:** TRANSFER and PAYMENT only. DEPOSIT/WITHDRAWAL/OTHER stay in the schema but are rejected by `sp_process_transaction` (0A000).
+2. **Reassessment** never modifies, closes, reopens or deletes an existing alert. A level change is written into `assessment_notes`. Cases, actions, history and evidence are preserved.
+3. **Alert creation** writes no initial history row. History records real transitions only.
+4. **`updated_at`** is maintained by the procedures (alert, case). No triggers exist. `risk_rule.updated_at` has no procedure because rule management is not approved.
+5. **`recommended_action`** is left NULL. No wording was approved.
+6. **No master-data routines:** Section 9 defines no procedure to create customers, accounts, merchants or analysts. With the zero-demo-data rule, the application DB therefore cannot process a transaction until real records exist. **This needs an owner decision before Prompt 3 end-to-end use** (see PROJECT_STATUS.md).
+7. **Analyst-authored evidence:** no Section 9 procedure inserts EVIDENCE rows written by analysts. `EVIDENCE_ADDED` is only an action-log entry. Existing evidence is never deleted.
+8. **Evidence re-evaluation:** `sp_generate_aml_alert` re-runs the detectors within the same database transaction to list related transactions. In READ COMMITTED a concurrent insert could, in rare cases, add a related row that wasn't present when the signals were computed. This is acceptable for the prototype and documented here.
