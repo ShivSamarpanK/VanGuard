@@ -11,7 +11,7 @@
 -- Usage (from repo root):
 --   createdb vanguard_test_<suffix>
 --   psql -d vanguard_test_<suffix> -v ON_ERROR_STOP=1 -f database/schema.sql
---   ... views.sql, functions.sql, procedures.sql, permissions.sql, rule_config.sql
+--   ... views.sql, functions.sql, procedures.sql, master_data.sql, permissions.sql, rule_config.sql
 --   psql -d vanguard_test_<suffix> -v ON_ERROR_STOP=1 -f database/test_engine_disposable.sql
 --   dropdb vanguard_test_<suffix>
 --
@@ -543,16 +543,18 @@ SELECT pg_temp.expect_true('PERM: app role has no table/view privilege of any ki
           AND (has_table_privilege('vanguard_app', c.oid, 'SELECT') OR has_table_privilege('vanguard_app', c.oid, 'INSERT')
             OR has_table_privilege('vanguard_app', c.oid, 'UPDATE') OR has_table_privilege('vanguard_app', c.oid, 'DELETE')
             OR has_table_privilege('vanguard_app', c.oid, 'TRUNCATE'))));
-SELECT pg_temp.expect_true('PERM: app role can execute exactly the 23 approved routines',
+SELECT pg_temp.expect_true('PERM: app role can execute exactly the 30 approved routines',
     (SELECT array_agg(p.proname::TEXT ORDER BY p.proname)
      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = 'public' AND has_function_privilege('vanguard_app', p.oid, 'EXECUTE'))
-    = ARRAY['fn_get_alert_details', 'fn_get_alert_evidence', 'fn_get_alert_status_history', 'fn_get_alerts',
-            'fn_get_analysts', 'fn_get_case_action_history', 'fn_get_case_details', 'fn_get_dashboard_summary',
-            'fn_get_investigation_cases', 'fn_get_recent_alerts', 'fn_get_recent_transactions',
+    = ARRAY['fn_get_accounts', 'fn_get_alert_details', 'fn_get_alert_evidence', 'fn_get_alert_status_history',
+            'fn_get_alerts', 'fn_get_analysts', 'fn_get_case_action_history', 'fn_get_case_details',
+            'fn_get_customers', 'fn_get_dashboard_summary', 'fn_get_investigation_cases', 'fn_get_merchants',
+            'fn_get_recent_alerts', 'fn_get_recent_transactions',
             'fn_get_risk_distribution', 'fn_get_transaction_details', 'fn_get_transaction_signals',
             'fn_get_transactions', 'fn_search_alerts', 'fn_search_transactions',
-            'sp_add_investigation_action', 'sp_assign_analyst', 'sp_create_investigation_case',
+            'sp_add_investigation_action', 'sp_assign_analyst', 'sp_create_account', 'sp_create_analyst',
+            'sp_create_customer', 'sp_create_investigation_case', 'sp_create_merchant',
             'sp_process_transaction', 'sp_update_alert_status', 'sp_update_case_status']);
 SELECT pg_temp.expect_true('PERM: every VanGuard object is owned by vanguard_owner',
     NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

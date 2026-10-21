@@ -501,7 +501,10 @@ WITH expected(kind, name) AS (
     -- procedures (sp_assess_transaction and sp_generate_aml_alert are internal)
     ('p','sp_add_investigation_action'), ('p','sp_assess_transaction'), ('p','sp_assign_analyst'),
     ('p','sp_create_investigation_case'), ('p','sp_generate_aml_alert'), ('p','sp_process_transaction'),
-    ('p','sp_update_alert_status'), ('p','sp_update_case_status')
+    ('p','sp_update_alert_status'), ('p','sp_update_case_status'),
+    -- master data (approved P3-T0, master_data.sql)
+    ('p','sp_create_customer'), ('p','sp_create_account'), ('p','sp_create_analyst'), ('p','sp_create_merchant'),
+    ('f','fn_get_customers'), ('f','fn_get_accounts'), ('f','fn_get_merchants')
 ),
 actual AS (
     SELECT p.prokind::text AS kind, p.proname::text AS name

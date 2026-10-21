@@ -45,6 +45,17 @@ BEGIN
             ('fn_get_case_details', 'SELECT * FROM public.fn_get_case_details(1)', ''),
             ('fn_get_case_action_history', 'SELECT * FROM public.fn_get_case_action_history(1)', ''),
             ('fn_get_analysts', 'SELECT * FROM public.fn_get_analysts()', ''),
+            ('fn_get_customers', 'SELECT * FROM public.fn_get_customers(NULL, NULL)', ''),
+            ('fn_get_accounts', 'SELECT * FROM public.fn_get_accounts(NULL, NULL, NULL)', ''),
+            ('fn_get_merchants', 'SELECT * FROM public.fn_get_merchants(NULL, NULL)', ''),
+            ('sp_create_customer executable (blank name -> 22023)',
+             $q$CALL public.sp_create_customer('  ', NULL, NULL, NULL)$q$, '22023'),
+            ('sp_create_account executable (missing customer -> 22023)',
+             $q$CALL public.sp_create_account(NULL, 'X', 'SAVINGS', NULL, NULL, NULL)$q$, '22023'),
+            ('sp_create_analyst executable (bad email -> 22023)',
+             $q$CALL public.sp_create_analyst('x', 'not-an-email', NULL, NULL, NULL)$q$, '22023'),
+            ('sp_create_merchant executable (blank name -> 22023)',
+             $q$CALL public.sp_create_merchant('', NULL, NULL)$q$, '22023'),
             -- approved procedures are executable (validation errors, no writes)
             ('sp_process_transaction executable (missing reference -> 22023)',
              $q$CALL public.sp_process_transaction(1, 2, NULL, 10, NULL, 'TRANSFER', NULL, 'COMPLETED', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)$q$, '22023'),
@@ -100,7 +111,10 @@ BEGIN
     v_ok := NOT EXISTS (SELECT 1 FROM public.fn_get_transactions(NULL, NULL, NULL, NULL, NULL, NULL))
         AND NOT EXISTS (SELECT 1 FROM public.fn_get_alerts(NULL, NULL, NULL, NULL))
         AND NOT EXISTS (SELECT 1 FROM public.fn_get_investigation_cases(NULL, NULL, NULL, NULL, NULL))
-        AND NOT EXISTS (SELECT 1 FROM public.fn_get_analysts(FALSE));
+        AND NOT EXISTS (SELECT 1 FROM public.fn_get_analysts(FALSE))
+        AND NOT EXISTS (SELECT 1 FROM public.fn_get_customers(NULL, NULL))
+        AND NOT EXISTS (SELECT 1 FROM public.fn_get_accounts(NULL, NULL, NULL))
+        AND NOT EXISTS (SELECT 1 FROM public.fn_get_merchants(NULL, NULL));
     IF v_ok THEN v_pass := v_pass + 1; ELSE v_fail := v_fail + 1; END IF;
     RAISE NOTICE '% | lists return zero rows', CASE WHEN v_ok THEN 'PASS' ELSE 'FAIL' END;
 
