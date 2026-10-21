@@ -1,9 +1,12 @@
 # VanGuard — Database Routine Contract
 
-**Status: IMPLEMENTED and VERIFIED in Master Prompt 2 (2026-10-21).** All routines below exist in the `VanGuard` database. Verification:
+**Status: IMPLEMENTED and VERIFIED (Prompt 2; master data and Flask callers added in Prompt 3, 2026-10-21).** All routines below exist in the `VanGuard` database: 41 in total, 30 granted to `vanguard_app`. Verification:
 - `database/test_engine_disposable.sql`: 163/163 PASS in a disposable DB.
 - Concurrency races: PASS.
-- `database/test_runtime_role.sql`: 38/38 PASS, logged in as `vanguard_app` on `VanGuard`.
+- `database/test_runtime_role.sql`: 45/45 PASS, logged in as `vanguard_app` on `VanGuard`.
+- `tests/test_integration.py` (Flask test client against a disposable DB, as `vanguard_app`): 22/22 PASS.
+
+**Flask caller:** `db.py` holds the fixed allowlist `ROUTINES`, which must equal the granted set; a test enforces this. `app.py` maps each route to the routines shown in the Route column.
 
 Sources: `RDBMS_MASTER_PLAN.md` Sections 9, 10, 11 and 20, plus owner decisions in `IMPLEMENTATION_AUDIT.md` entry **P2-T0**.
 
@@ -14,7 +17,7 @@ Sources: `RDBMS_MASTER_PLAN.md` Sections 9, 10, 11 and 20, plus owner decisions 
 | Gateway | Frontend → Flask → Psycopg 3 → **routine below** → tables/views. No direct table/view SQL. It is denied by grants anyway. |
 | Connect as | `vanguard_app` to database **`VanGuard`** (mixed case). The password lives in the local `.env` / pgpass, never in Git. |
 | Reads | `SELECT * FROM public.fn_...(%s, ...)` with parameters only. |
-| Writes | `CALL public.sp_...(%s, ..., NULL, NULL, ...)`, passing `NULL` for each OUT parameter. `CALL` returns **one row** holding the OUT values, and Flask must read that row (Section 9.2: never infer success from the absence of an exception). |
+| Writes | `CALL public.sp_...(%s, ..., NULL, NULL, ...)`, passing `NULL` for each OUT parameter (implemented in `db.RoutineSession.call`). `CALL` returns **one row** holding the OUT values, and Flask must read that row (Section 9.2: never infer success from the absence of an exception). |
 | Transactions | One `CALL` = one business operation. Commit after a successful CALL; roll back on an exception. Procedures contain no COMMIT/ROLLBACK. |
 | Not found | Detail/list read functions return **zero rows** for unknown IDs (render 404 / empty state). Procedures raise `P0002`. |
 | Security | Public routines are `SECURITY DEFINER`, owned by `vanguard_owner` (NOLOGIN), with `search_path = pg_catalog, public, pg_temp`, and every object is schema-qualified. Internal routines are `SECURITY INVOKER` and **not** granted. |
@@ -58,6 +61,14 @@ Paging: `p_limit` NULL → 50, allowed 1–500. `p_offset` NULL → 0, must be �
 - **AlertRow** = alert_id, alert_type, severity, alert_status, title, alert_created_at, resolved_at, alert_updated_at, transaction_id, amount, currency_code, transaction_time, sender_account_id, receiver_account_id, assessment_id, risk_score, suspicion_level, case_id, case_status.
 - **CaseRow** = case_id, case_status, priority, case_summary, opened_at, closed_at, case_updated_at, alert_id, alert_title, alert_severity, alert_status, transaction_id, assigned_to, assigned_analyst_name, assigned_analyst_status.
 
+### 2.1 Master-data read functions (approved 21 Oct 2026, P3-T0; `database/master_data.sql`)
+
+| Function | Returns | Order | Route |
+|---|---|---|---|
+| `fn_get_customers(p_limit INTEGER, p_offset INTEGER)` | customer_id, full_name, email, phone, status, created_at, account_count | full_name | `GET /customers` |
+| `fn_get_accounts(p_customer_id BIGINT, p_limit INTEGER, p_offset INTEGER)` (NULL customer = all) | account_id, account_number, account_type, currency_code, balance, status, created_at, customer_id, customer_name | account_number | `GET /accounts` |
+| `fn_get_merchants(p_limit INTEGER, p_offset INTEGER)` | merchant_id, merchant_name, merchant_category, status, created_at | merchant_name | `GET /merchants` |
+
 `fn_get_risk_rules()` (optional in Section 9) is **not implemented**. Rule management is not approved (Section 20.3.7).
 
 ## 3. Write procedures (public, granted to `vanguard_app`)
@@ -70,6 +81,17 @@ Paging: `p_limit` NULL → 50, allowed 1–500. `p_offset` NULL → 0, must be �
 | `sp_assign_analyst` | p_case_id BIGINT, p_analyst_id BIGINT, p_performed_by BIGINT, p_remarks TEXT (nullable) | p_outcome TEXT ('ASSIGNED' / 'NO_CHANGE'), p_action_id BIGINT | The assignee must be ACTIVE (55000). The case must not be CLOSED (55000). Appends an action of type `OTHER`, because the schema has no ASSIGNED action type. | `POST /cases/<id>/assign` |
 | `sp_add_investigation_action` | p_case_id BIGINT, p_analyst_id BIGINT, p_action_type TEXT, p_remarks TEXT (required) | p_action_id BIGINT | Allowed types: TRANSACTION_REVIEWED, EVIDENCE_ADDED, NOTE_ADDED, OTHER. Status-related types are written only by their dedicated procedures. Append-only. Allowed on closed cases. | `POST /cases/<id>/actions` |
 | `sp_update_case_status` | p_case_id BIGINT, p_new_status TEXT, p_analyst_id BIGINT, p_remarks TEXT (nullable) | p_action_id BIGINT | Matrix: OPEN→{IN_PROGRESS, CLOSED}; IN_PROGRESS→{OPEN, CLOSED}; CLOSED is final. Same status is an error (55000). CLOSED sets closed_at and appends CASE_CLOSED; other changes append STATUS_CHANGED. **Never closes the alert.** | `POST /cases/<id>/status` |
+
+### 3.1 Master-data procedures (approved 21 Oct 2026, P3-T0; `database/master_data.sql`)
+
+| Procedure | IN parameters | OUT | Rules | Route |
+|---|---|---|---|---|
+| `sp_create_customer` | p_full_name TEXT (required, ≤ 150), p_email TEXT (optional, name@domain, ≤ 254, unique), p_phone TEXT (optional, ≤ 20) | p_customer_id BIGINT | Duplicate email → 23505 | `POST /customers` → 303 `/customers` |
+| `sp_create_account` | p_customer_id BIGINT, p_account_number TEXT (≤ 34, unique), p_account_type TEXT (SAVINGS/CURRENT/BUSINESS/OTHER), p_currency_code TEXT (NULL→INR, 3 chars), p_opening_balance NUMERIC (NULL→0, ≥ 0, ≤ 2 decimals) | p_account_id BIGINT | The opening balance is set once at creation; **no routine ever changes it afterwards**. Unknown customer → P0002. | `POST /accounts` → 303 `/accounts?customer_id=` |
+| `sp_create_analyst` | p_full_name TEXT, p_email TEXT (required, unique), p_role TEXT (NULL→AML_ANALYST), p_department TEXT | p_analyst_id BIGINT | Application record only; no passwords | `POST /analysts` → 303 `/` |
+| `sp_create_merchant` | p_merchant_name TEXT (≤ 150), p_merchant_category TEXT (≤ 80) | p_merchant_id BIGINT | — | `POST /merchants` → 303 `/merchants` |
+
+There is no routine to update or deactivate master data (not approved).
 
 Example (Psycopg 3):
 ```python
@@ -107,6 +129,6 @@ With these weights a single rule gives at most 35 (LOW). An alert needs ≥ 60, 
 3. **Alert creation** writes no initial history row. History records real transitions only.
 4. **`updated_at`** is maintained by the procedures (alert, case). No triggers exist. `risk_rule.updated_at` has no procedure because rule management is not approved.
 5. **`recommended_action`** is left NULL. No wording was approved.
-6. **No master-data routines:** Section 9 defines no procedure to create customers, accounts, merchants or analysts. With the zero-demo-data rule, the application DB therefore cannot process a transaction until real records exist. **This needs an owner decision before Prompt 3 end-to-end use** (see PROJECT_STATUS.md).
+6. **Master data:** RESOLVED in Prompt 3. Create and list routines were approved and implemented (§2.1, §3.1). Updating or deactivating customers, accounts, analysts or merchants is not approved.
 7. **Analyst-authored evidence:** no Section 9 procedure inserts EVIDENCE rows written by analysts. `EVIDENCE_ADDED` is only an action-log entry. Existing evidence is never deleted.
 8. **Evidence re-evaluation:** `sp_generate_aml_alert` re-runs the detectors within the same database transaction to list related transactions. In READ COMMITTED a concurrent insert could, in rare cases, add a related row that wasn't present when the signals were computed. This is acceptable for the prototype and documented here.

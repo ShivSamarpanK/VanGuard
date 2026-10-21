@@ -283,3 +283,112 @@ Identity `ShivSamarpanK` (user-configured). Subjects are 3-5 words; bodies are e
 Before committing, the repo was scanned and neither the admin password nor the app-role password is present. This entry is committed as "Log Prompt 2 commit hashes".
 
 **Next action for any agent:** read PROJECT_STATUS.md -> 'Open items' (master-data routines decision) before Prompt 3. Re-run database/test_queries.sql as admin and database/test_runtime_role.sql as vanguard_app first.
+
+---
+
+## P3-T0 — Prompt 3 start: re-verification and owner decisions (2026-10-21)
+
+- **Phase:** Master Prompt 3 (Flask/Psycopg 3 backend).
+- **Re-verification (fresh evidence, not trusting earlier PASS entries):**
+  - `test_queries.sql` on VanGuard (admin): V1-V7 and V10 diffs = 0 rows.
+  - `test_runtime_role.sql` logged in as vanguard_app: TOTAL 38, PASS 38, FAIL 0.
+  - Working tree clean at 6b1df5d.
+- **Environment:** Python 3.12.10; Flask 3.1.3 (Werkzeug 3.1.8); psycopg 3.3.6 with psycopg-binary 3.3.6 (libpq 18.0.4); python-dotenv 1.2.3. All were already installed. Tests use the standard library's unittest and Flask's test client, with no extra test library.
+- **Owner decisions (21 Oct 2026):**
+  1. Until the frontend is approved, Section 10 routes return **JSON** for GET. POST routes use Post/Redirect/Get (**303** to the detail route) with flash messages; errors are returned as JSON. Templates replace the JSON bodies later.
+  2. **CSRF:** a built-in per-session token (secrets + hmac + Flask's signed session) is checked on every POST. SECRET_KEY comes from .env.
+  3. **Master-data procedures APPROVED** (resolves P2 open item 1):
+     - sp_create_customer, sp_create_account (with an **optional opening balance**, NULL means 0, set once at creation and never changed by any routine), sp_create_analyst, sp_create_merchant;
+     - list functions fn_get_customers, fn_get_accounts, fn_get_merchants;
+     - routes POST /customers, /accounts, /analysts, /merchants and GET /customers, /accounts, /merchants.
+  4. **reference_code must be sent by the client.** A missing code is a 400 error. In the frontend phase, GET /transactions/new will place a server-generated one-time code in a hidden field.
+- **Status:** PASS (re-verification). Decisions recorded.
+
+## P3-T1 — Backend setup (2026-10-21)
+
+- **Objective:** Create `app.py`, `db.py`, `config.py`, `requirements.txt`, `.env.example` and `.gitignore` using only Flask, Psycopg 3 and python-dotenv.
+- **Previous state:** No Python code in the repo.
+- **Changes:**
+  - `config.py`: loads `.env`. Requires DB name, user, password and SECRET_KEY. **Refuses `postgres` / `vanguard_owner`** as the DB user. HttpOnly + SameSite=Lax session cookie.
+  - `requirements.txt`: Flask==3.1.3, psycopg[binary]==3.3.6, python-dotenv==1.2.3 (the installed, verified versions). Nothing else.
+  - `.env.example`: keys only, no values.
+  - `.gitignore`: `.env`, pgpass, `__pycache__`, venv, editor files.
+  - `.env` (local, **ignored by Git**, confirmed with `git check-ignore`): app-role password copied from pgpass, plus a newly generated SECRET_KEY. Neither value was printed.
+  - Connection handling: one psycopg connection and one DB transaction per request (`with connection:` commits on success and rolls back on any exception). There is no pool library.
+- **Status:** PASS.
+
+## P3-T2 — Routine-only access (2026-10-21)
+
+- **Changes (`db.py`):**
+  - `ROUTINES` allowlist (30 routines: name, kind, IN count, OUT count) mirrors the grants.
+  - SQL text is generated once at import from the allowlist (`SELECT * FROM public.<fn>(%s, ...)` / `CALL public.<sp>(%s, ..., NULL...)`), with a regex guard on the names.
+  - Request data is only ever passed as parameters.
+  - `RoutineSession.read/read_one/call` reject names not in the allowlist, the wrong kind (function vs procedure), and the wrong argument count.
+  - SQLSTATE mapping: 22023 and 0A000 → 400, P0002 → 404, 55000 and 23505 → 409 (the database's own user-facing message is shown). Any other error gives a generic 500 with details logged; connection failure gives 503.
+- **Tests:** PASS.
+  - Allowlist == the set of routines `vanguard_app` can EXECUTE in the DB (30).
+  - Non-allowlisted, wrong-kind and wrong-arity calls raise ValueError.
+  - Source scan: app.py and config.py contain no SQL keywords; db.py contains only the two generated templates.
+  - Runtime role: direct SELECT on tables and views, UPDATE, DELETE and internal routines are denied (InsufficientPrivilege).
+
+## P3-T3 — Routes (2026-10-21)
+
+- **Changes (`app.py`, factory `create_app(config)`):** all Section 10 routes listed in Prompt 3, plus the approved master-data routes.
+  - GET `/`, `/transactions`, `/transactions/search`, `/transactions/<id>`, `/alerts`, `/alerts/search`, `/alerts/<id>` (alert + evidence + history + active analysts), `/cases`, `/cases/<id>` (case + actions + active analysts), `/customers`, `/accounts`, `/merchants`.
+  - POST `/transactions/new`, `/alerts/<id>/status`, `/alerts/<id>/case`, `/cases/<id>/assign`, `/cases/<id>/actions`, `/cases/<id>/status`, `/customers`, `/accounts`, `/analysts`, `/merchants`.
+  - GET responses are JSON for now (owner decision). POST returns 303 Post/Redirect/Get plus a flash message. Errors are JSON `{"error": ...}`.
+  - Shape-only validation: required fields, integers, decimals, ISO date-times, page ≥ 1. Every POST checks the CSRF token. Page size is 25; the dashboard shows the 10 most recent.
+  - `GET /transactions/new` is **not** implemented, because it is a form page (frontend phase). It returns 405.
+  - `POST /analysts` redirects to `/`, because no analyst list page was approved.
+- **Bug found by tests and fixed:** `page=0` was silently treated as page 1 (`int_field(...) or 1`). It is now rejected with 400.
+- **Status:** PASS.
+
+## P3-T3b — Approved master-data routines (2026-10-21)
+
+- **Changes:** `database/master_data.sql` (new):
+  - procedures sp_create_customer, sp_create_account (optional opening balance: NULL means 0, ≥ 0, ≤ 2 decimals, set once at creation), sp_create_analyst and sp_create_merchant;
+  - functions fn_get_customers, fn_get_accounts and fn_get_merchants;
+  - all SECURITY DEFINER with a fixed search_path, and duplicates are reported as 23505.
+- `permissions.sql` grants 7 more routines (30 in total).
+- `test_engine_disposable.sql` expects 30 granted routines, `test_queries.sql` V10 inventory is 41 routines, and `test_runtime_role.sql` adds 7 checks.
+- **Applied to VanGuard** (additive; `permissions.sql` re-run is idempotent).
+  - `test_queries.sql`: V1–V7 and V10 = 0 rows.
+  - `test_runtime_role.sql` as vanguard_app: **45/45 PASS**.
+  - 41/41 routines are owned by vanguard_owner, and 30 are granted to the app.
+- Engine suite in disposable `vanguard_test_p3e` with master_data installed: **163/163 PASS** (DB dropped).
+- **Status:** PASS.
+
+## P3-T4 — No-demo policy (2026-10-21)
+
+- No sample data exists in Flask code, startup or the application DB. `create_app` makes no database call at startup, and no seed script exists.
+- Live read-only smoke on **VanGuard** through the Flask test client with the real `.env`:
+  - GET `/` returned all zeros and 5 zero risk levels; every list returned 0 items; unknown IDs returned 404 JSON.
+  - POST `/transactions/new` returned 404 "Sender account 1 not found".
+  - Admin re-count afterwards: **0 business rows**.
+- **Status:** PASS.
+
+## P3-T5 — Integration tests (2026-10-21)
+
+- **Changes:** `tests/test_integration.py` (unittest + Flask test client).
+  - Creates a disposable `vanguard_test_flask_<random>`, installs all 7 SQL files, runs the app as **vanguard_app**, and drops the DB afterwards (`WITH (FORCE)`).
+  - Fixtures go through the app's own routes. Admin SQL is used only for harness tasks: create/drop the DB, deactivate one analyst (no routine exists for that), the internal reassessment, failure injection, and balance cross-checks.
+- **Run 1:** 21 tests, 3 FAIL / 10 ERROR. Causes:
+  - (a) the real `page=0` bug, fixed in app.py;
+  - (b) the harness fetched the CSRF token with a GET before every POST, which consumed the flash messages under test; the token is now cached per session;
+  - (c) cascade failures from (b).
+- **Run 2:** 1 FAIL. The alert-search expectation was wrong: a numeric search also matches titles containing the digits, which is the documented contains-search. The test now asserts membership.
+- **Run 3:** 21/21 PASS. A CRITICAL HTTP test was then added (circular + rapid + 4 new counterparties = 80).
+- **Run 4 (final):** **22 tests, 22 PASS.** `pg_database` afterwards: only postgres, VanGuard and the templates. Coverage:
+  - Empty state and JSON 404/405. CSRF missing or wrong gives 400 and writes nothing. Shape validation.
+  - Master data: creates, 409 duplicates, 400/404 errors, opening balance.
+  - HIGH alert via HTTP (60, 7 evidence rows, no history); CRITICAL alert via HTTP (80, CRITICAL severity).
+  - Replay gives the same ID and "already recorded"; a different payload gives 409. DEPOSIT, WITHDRAWAL and OTHER give 400 "not supported" with nothing stored.
+  - DB validation errors; PENDING transactions are not assessed; LOW (35) creates no alert.
+  - Alert history before a case exists (no-op, 409 transition, 400 status, 404 alert).
+  - Full case workflow: inactive analyst 409, duplicate case returns the existing case, assign/no-change, notes, a disallowed action type gives 400, OPEN→IN_PROGRESS→CLOSED, CLOSED is final, the alert is untouched, filters.
+  - Reassessment keeps the ID and increments the version, with 1 alert.
+  - **Atomicity:** an injected evidence failure gives a generic 500, the summary is unchanged, and the search finds nothing; the same submission succeeds afterwards.
+  - Filters, search with literal `%`, and 3-page pagination.
+  - **Every account balance is unchanged (1000.00).**
+- **Not claimed:** no browser/visual UI tests (there is no frontend).
+- **Status:** PASS.
