@@ -455,8 +455,9 @@ UNION ALL
 
 -- ---------------------------------------------------------------------
 -- V8: no application data — every business table must be empty
+--     (risk_rule holds only the 4 approved configuration rows, rule_config.sql)
 -- ---------------------------------------------------------------------
-\echo 'V8 row counts (expect all 0)'
+\echo 'V8 row counts (expect all 0, except risk_rule = 4 approved config rows)'
 SELECT 'customer' AS table_name, COUNT(*) AS row_count FROM customer
 UNION ALL SELECT 'account', COUNT(*) FROM account
 UNION ALL SELECT 'merchant', COUNT(*) FROM merchant
@@ -481,14 +482,37 @@ UNION ALL SELECT 'vw_case_overview', COUNT(*) FROM vw_case_overview;
 SELECT * FROM vw_risk_distribution ORDER BY level_order;
 
 -- ---------------------------------------------------------------------
--- V10: no routines or triggers exist yet (Prompt 1 scope) (expect 0 rows)
+-- V10: routine inventory (Prompt 2) and no user triggers (diff -> 0 rows)
 -- ---------------------------------------------------------------------
-\echo 'V10 routines/triggers in public (expect 0 rows)'
-SELECT 'routine' AS kind, p.proname::text AS name
-FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname = 'public'
+\echo 'V10 routine inventory diff + user triggers (expect 0 rows)'
+WITH expected(kind, name) AS (
+    VALUES
+    -- internal helpers (not granted to the app role)
+    ('f','fn_check_limit'), ('f','fn_check_offset'), ('f','fn_check_search'), ('f','fn_classify_risk_level'),
+    ('f','fn_evaluate_rule'), ('f','fn_rule_amount_history'), ('f','fn_rule_circular'),
+    ('f','fn_rule_rapid'), ('f','fn_rule_relationships'),
+    -- approved read functions
+    ('f','fn_get_alert_details'), ('f','fn_get_alert_evidence'), ('f','fn_get_alert_status_history'),
+    ('f','fn_get_alerts'), ('f','fn_get_analysts'), ('f','fn_get_case_action_history'),
+    ('f','fn_get_case_details'), ('f','fn_get_dashboard_summary'), ('f','fn_get_investigation_cases'),
+    ('f','fn_get_recent_alerts'), ('f','fn_get_recent_transactions'), ('f','fn_get_risk_distribution'),
+    ('f','fn_get_transaction_details'), ('f','fn_get_transaction_signals'), ('f','fn_get_transactions'),
+    ('f','fn_search_alerts'), ('f','fn_search_transactions'),
+    -- procedures (sp_assess_transaction and sp_generate_aml_alert are internal)
+    ('p','sp_add_investigation_action'), ('p','sp_assess_transaction'), ('p','sp_assign_analyst'),
+    ('p','sp_create_investigation_case'), ('p','sp_generate_aml_alert'), ('p','sp_process_transaction'),
+    ('p','sp_update_alert_status'), ('p','sp_update_case_status')
+),
+actual AS (
+    SELECT p.prokind::text AS kind, p.proname::text AS name
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+)
+(SELECT 'missing' AS problem, * FROM expected EXCEPT SELECT 'missing', * FROM actual)
 UNION ALL
-SELECT 'trigger', t.tgname::text
+(SELECT 'unexpected', * FROM actual EXCEPT SELECT 'unexpected', * FROM expected)
+UNION ALL
+SELECT 'trigger', 't', t.tgname::text
 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND NOT t.tgisinternal;
