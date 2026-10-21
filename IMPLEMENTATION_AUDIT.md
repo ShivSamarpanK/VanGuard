@@ -392,3 +392,31 @@ Before committing, the repo was scanned and neither the admin password nor the a
   - **Every account balance is unchanged (1000.00).**
 - **Not claimed:** no browser/visual UI tests (there is no frontend).
 - **Status:** PASS.
+
+## P3-COMMITS — Local commits for Master Prompt 3 (2026-10-21)
+
+Identity `ShivSamarpanK` (user-configured). Subjects are 3-5 words; bodies are empty, with no AI attribution or trailers. **Nothing pushed by the agent.**
+
+**Remote observed:** `origin` = https://github.com/ShivSamarpanK/VanGuard.git now exists, and `origin/main` is at 6b1df5d (end of Prompt 2). It was added and pushed by the owner outside the agent session; the agent did not create, modify or push to any remote. After this prompt, local `main` is ahead of `origin/main` by the commits below, which were left unpushed.
+
+| Hash | Subject | Files |
+|---|---|---|
+| 418114a | Add master data routines | database/master_data.sql, database/permissions.sql |
+| d3904bd | Update database verification tests | database/test_engine_disposable.sql, test_queries.sql, test_runtime_role.sql |
+| 8dcf209 | Add Flask backend configuration | config.py, requirements.txt, .env.example, .gitignore |
+| ac19952 | Add routine-only database layer | db.py |
+| 6a73855 | Implement Flask backend routes | app.py |
+| 4df6bc7 | Add Flask integration tests | tests/test_integration.py |
+| 5c1886d | Document frontend handoff specification | FRONTEND_HANDOFF.md |
+| d76148d | Record backend audit and docs | README.md, IMPLEMENTATION_AUDIT.md, PROJECT_STATUS.md, DATABASE_ROUTINE_CONTRACT.md |
+
+**Final exit checks before committing:**
+
+- 22/22 integration tests (re-run).
+- No templates/, static/ or *.html/css/js files exist.
+- Admin password, app password and SECRET_KEY are absent from every tracked or committable file. `.env` is git-ignored and untracked.
+- No demo/sample/mock/seed words in Flask code.
+- Only VanGuard and the system databases exist; all disposable DBs are dropped.
+- VanGuard holds 0 business rows.
+
+**Next action for any agent:** frontend work requires explicit owner approval of FRONTEND_HANDOFF.md. Re-run the three verification commands in PROJECT_STATUS.md first. Never push without separate approval.
