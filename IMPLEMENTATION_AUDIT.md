@@ -469,3 +469,17 @@ Identity `ShivSamarpanK` (user-configured). Subjects are 3-5 words; bodies are e
 - **Not verified:** manual keyboard-only, JS-disabled and screen-reader runs; browsers other than Chrome.
 - **Live DB after all work:** every business table 0 rows, `risk_rule` 4; `test_runtime_role.sql` 45/45 PASS.
 - **Status:** PASS.
+
+## P4-COMMITS — Local commits for Master Prompt 4 (2026-10-22)
+
+Identity `ShivSamarpanK` (user-configured). Subjects have 3–5 words, with no AI attribution or trailers. **Nothing pushed.** Local `main` is ahead of `origin/main`.
+
+| Hash | Subject | Files |
+|---|---|---|
+| d4d9892 | Record Prompt 4 reverification | IMPLEMENTATION_AUDIT.md |
+| 1cd9d97 | Render pages with Jinja templates | app.py, templates/* |
+| 8cbc6ed | Add frontend styles and script | static/css/style.css, static/js/main.js |
+| faa2f0d | Test frontend pages and forms | tests/test_integration.py |
+| 0cb6b55 | Record frontend audit and docs | README.md, IMPLEMENTATION_AUDIT.md, PROJECT_STATUS.md, DATABASE_ROUTINE_CONTRACT.md, FRONTEND_HANDOFF.md |
+
+**Left uncommitted:** `.env.example` had a one-line whitespace change (a blank line added at 18:31). No agent command made it, so it was left for the owner.
