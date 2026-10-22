@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, level, options, analyst_options, csrf, empty_row, amount with context %}
+{% block title %}Case {{ case.case_id }}{% endblock %}
+{% block content %}
+{% set c = case %}
+{% set next_statuses = case_next.get(c.case_status, []) %}
+<div class="page-head">
+    <div>
+        <div class="breadcrumb"><a href="{{ url_for('cases') }}">Cases</a> / {{ c.case_id }}</div>
+        <h1>Case {{ c.case_id }}</h1>
+        <p>{{ c.alert_title }}</p>
+    </div>
+    <div class="form-actions">{{ badge(c.priority) }} {{ badge(c.case_status) }}</div>
+</div>
+
+<div class="detail-grid">
+    <div>
+        <div class="cols-2">
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Case</h2>
+                    <dl class="facts">
+                        <dt>Status</dt><dd>{{ badge(c.case_status) }}</dd>
+                        <dt>Priority</dt><dd>{{ badge(c.priority) }}</dd>
+                        <dt>Assigned to</dt>
+                        <dd>{% if c.assigned_to %}{{ c.assigned_analyst_name }} (#{{ c.assigned_to }}){% if c.assigned_analyst_status != 'ACTIVE' %} {{ badge(c.assigned_analyst_status) }}{% endif %}{% else %}<span class="muted">Unassigned</span>{% endif %}</dd>
+                        <dt>Opened</dt><dd>{{ c.opened_at|dt }}</dd>
+                        <dt>Last updated</dt><dd>{{ c.updated_at|dt }}</dd>
+                        <dt>Closed</dt><dd>{{ c.closed_at|dt or '—' }}</dd>
+                    </dl>
+                    {% if c.case_summary %}<div class="note">{{ c.case_summary }}</div>{% endif %}
+                </div>
+            </section>
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Alert and transaction</h2>
+                    <dl class="facts">
+                        <dt>Alert</dt><dd><a href="{{ url_for('alert_detail', alert_id=c.alert_id) }}">Alert {{ c.alert_id }}</a></dd>
+                        <dt>Alert type</dt><dd>{{ c.alert_type|label }}</dd>
+                        <dt>Severity</dt><dd>{{ badge(c.alert_severity) }}</dd>
+                        <dt>Alert status</dt><dd>{{ badge(c.alert_status) }}</dd>
+                        <dt>Transaction</dt><dd><a href="{{ url_for('transaction_detail', transaction_id=c.transaction_id) }}">Transaction {{ c.transaction_id }}</a></dd>
+                        <dt>Reference</dt><dd class="mono">{{ c.reference_code }}</dd>
+                        <dt>Amount</dt><dd>{{ amount(c.amount, c.currency_code) }}</dd>
+                        <dt>Risk score</dt><dd><strong>{{ c.risk_score }}</strong> / 100 {{ level(c.suspicion_level) }}</dd>
+                    </dl>
+                </div>
+            </section>
+        </div>
+
+        <section class="section">
+            <div class="section-head"><h2 id="actions">Action history</h2></div>
+            <div class="table-wrap">
+                <table aria-labelledby="actions">
+                    <thead>
+                    <tr>
+                        <th scope="col">When</th>
+                        <th scope="col">Action</th>
+                        <th scope="col">By</th>
+                        <th scope="col">Status change</th>
+                        <th scope="col">Remarks</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for x in actions %}
+                        <tr>
+                            <td class="nowrap">{{ x.action_time|dt }}</td>
+                            <td class="nowrap">{{ x.action_type|label }}</td>
+                            <td>{{ x.performed_by_name or '—' }}</td>
+                            <td class="nowrap">{% if x.previous_status or x.new_status %}{{ badge(x.previous_status) }} → {{ badge(x.new_status) }}{% else %}—{% endif %}</td>
+                            <td class="wrap">{{ x.remarks }}</td>
+                        </tr>
+                    {% else %}
+                        {{ empty_row(5, "No actions recorded.") }}
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <aside aria-label="Case actions">
+        {% if c.case_status == 'CLOSED' %}
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Case closed</h2>
+                    <p class="muted" style="margin:0">Closed is final. The action history above is kept as the record.</p>
+                </div>
+            </section>
+        {% elif not analysts %}
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>No active analysts</h2>
+                    <p class="muted">Case actions need an active analyst.</p>
+                    <a class="button secondary" href="{{ url_for('analysts') }}">Add an analyst</a>
+                </div>
+            </section>
+        {% else %}
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Add note or action</h2>
+                    {% set f = form if failed_form == 'add_case_action' else {} %}
+                    <form class="form-grid" method="post" action="{{ url_for('add_case_action', case_id=c.case_id) }}">
+                        {{ csrf() }}
+                        <div class="field">
+                            <label for="action_analyst">Analyst</label>
+                            <select id="action_analyst" name="analyst_id" required>{{ analyst_options(analysts, f.get('analyst_id', c.assigned_to), 'Choose analyst') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="action_type">Action type</label>
+                            <select id="action_type" name="action_type" required>{{ options(choices.action_type, f.get('action_type', 'NOTE_ADDED')) }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="action_remarks">Remarks</label>
+                            <textarea id="action_remarks" name="remarks" required>{{ f.get('remarks', '') }}</textarea>
+                        </div>
+                        <div class="form-actions"><button class="button" type="submit">Add to history</button></div>
+                    </form>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Assign analyst</h2>
+                    {% set f = form if failed_form == 'assign_analyst' else {} %}
+                    <form class="form-grid" method="post" action="{{ url_for('assign_analyst', case_id=c.case_id) }}">
+                        {{ csrf() }}
+                        <div class="field">
+                            <label for="assign_analyst">Assign to</label>
+                            <select id="assign_analyst" name="analyst_id" required>{{ analyst_options(analysts, f.get('analyst_id'), 'Choose analyst') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="assign_by">Performed by</label>
+                            <select id="assign_by" name="performed_by" required>{{ analyst_options(analysts, f.get('performed_by', c.assigned_to), 'Choose analyst') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="assign_remarks">Remarks <span class="optional">(optional)</span></label>
+                            <textarea id="assign_remarks" name="remarks">{{ f.get('remarks', '') }}</textarea>
+                        </div>
+                        <div class="form-actions"><button class="button" type="submit">Assign</button></div>
+                    </form>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Change case status</h2>
+                    {% set f = form if failed_form == 'update_case_status' else {} %}
+                    <form class="form-grid" method="post" action="{{ url_for('update_case_status', case_id=c.case_id) }}">
+                        {{ csrf() }}
+                        <div class="field">
+                            <label for="case_new_status">New status</label>
+                            <select id="case_new_status" name="new_status" required>{{ options(next_statuses, f.get('new_status'), 'Choose status') }}</select>
+                            <span class="hint">Closing the case does not change the alert's status.</span>
+                        </div>
+                        <div class="field">
+                            <label for="case_status_analyst">Analyst</label>
+                            <select id="case_status_analyst" name="analyst_id" required>{{ analyst_options(analysts, f.get('analyst_id', c.assigned_to), 'Choose analyst') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="case_status_remarks">Remarks <span class="optional">(optional)</span></label>
+                            <textarea id="case_status_remarks" name="remarks">{{ f.get('remarks', '') }}</textarea>
+                        </div>
+                        <div class="form-actions"><button class="button" type="submit">Update status</button></div>
+                    </form>
+                </div>
+            </section>
+        {% endif %}
+    </aside>
+</div>
+
+
+{% endblock %}

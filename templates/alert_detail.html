@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, level, options, analyst_options, csrf, empty_row, amount with context %}
+{% block title %}Alert {{ alert.alert_id }}{% endblock %}
+{% block content %}
+{% set a = alert %}
+{% set next_statuses = alert_next.get(a.alert_status, []) %}
+<div class="page-head">
+    <div>
+        <div class="breadcrumb"><a href="{{ url_for('alerts') }}">Alerts</a> / {{ a.alert_id }}</div>
+        <h1>Alert {{ a.alert_id }}</h1>
+        <p>{{ a.title }}</p>
+    </div>
+    <div class="form-actions">{{ badge(a.severity) }} {{ badge(a.alert_status) }}</div>
+</div>
+
+<div class="detail-grid">
+    <div>
+        <div class="cols-2">
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Alert</h2>
+                    <dl class="facts">
+                        <dt>Type</dt><dd>{{ a.alert_type|label }}</dd>
+                        <dt>Severity</dt><dd>{{ badge(a.severity) }}</dd>
+                        <dt>Status</dt><dd>{{ badge(a.alert_status) }}</dd>
+                        <dt>Created</dt><dd>{{ a.created_at|dt }}</dd>
+                        <dt>Last updated</dt><dd>{{ a.updated_at|dt }}</dd>
+                        <dt>Resolved</dt><dd>{{ a.resolved_at|dt or '—' }}</dd>
+                        <dt>Case</dt>
+                        <dd>{% if a.case_id %}<a href="{{ url_for('case_detail', case_id=a.case_id) }}">Case {{ a.case_id }}</a> {{ badge(a.case_status) }}{% else %}<span class="muted">No case yet</span>{% endif %}</dd>
+                    </dl>
+                    {% if a.description %}<div class="note">{{ a.description }}</div>{% endif %}
+                </div>
+            </section>
+            <section class="panel">
+                <div class="panel-body">
+                    <h2>Transaction and assessment</h2>
+                    <dl class="facts">
+                        <dt>Transaction</dt><dd><a href="{{ url_for('transaction_detail', transaction_id=a.transaction_id) }}">Transaction {{ a.transaction_id }}</a></dd>
+                        <dt>Reference</dt><dd class="mono">{{ a.reference_code }}</dd>
+                        <dt>Amount</dt><dd>{{ amount(a.amount, a.currency_code) }}</dd>
+                        <dt>Time</dt><dd>{{ a.transaction_time|dt }}</dd>
+                        <dt>Accounts</dt><dd class="mono">{{ a.sender_account_number }} → {{ a.receiver_account_number }}</dd>
+                        <dt>Risk score</dt><dd><strong>{{ a.risk_score }}</strong> / 100 {{ level(a.suspicion_level) }}</dd>
+                        <dt>Primary pattern</dt><dd>{{ a.primary_pattern|label }}</dd>
+                        <dt>Assessment</dt><dd>#{{ a.assessment_id }}, version {{ a.assessment_version }}</dd>
+                    </dl>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <aside aria-label="Alert actions">
+        <section class="panel">
+            <div class="panel-body">
+                <h2>Change status</h2>
+                {% if next_statuses %}
+                    {% set f = form if failed_form == 'update_alert_status' else {} %}
+                    <form class="form-grid" method="post" action="{{ url_for('update_alert_status', alert_id=a.alert_id) }}">
+                        {{ csrf() }}
+                        <div class="field">
+                            <label for="alert_new_status">New status</label>
+                            <select id="alert_new_status" name="new_status" required>{{ options(next_statuses, f.get('new_status'), 'Choose status') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="alert_analyst">Analyst <span class="optional">(optional)</span></label>
+                            <select id="alert_analyst" name="analyst_id">{{ analyst_options(analysts, f.get('analyst_id'), 'None') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="alert_remarks">Reason <span class="optional">(optional)</span></label>
+                            <textarea id="alert_remarks" name="remarks">{{ f.get('remarks', '') }}</textarea>
+                        </div>
+                        <div class="form-actions"><button class="button" type="submit">Update status</button></div>
+                    </form>
+                {% else %}
+                    <p class="muted">This alert is closed. Closed is final.</p>
+                {% endif %}
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-body">
+                <h2>Investigation case</h2>
+                {% if a.case_id %}
+                    <p>This alert already has <a href="{{ url_for('case_detail', case_id=a.case_id) }}">case {{ a.case_id }}</a>.</p>
+                {% elif not analysts %}
+                    <p class="muted">Opening a case needs an active analyst.</p>
+                    <a class="button secondary" href="{{ url_for('analysts') }}">Add an analyst</a>
+                {% else %}
+                    {% set f = form if failed_form == 'create_case' else {} %}
+                    <form class="form-grid" method="post" action="{{ url_for('create_case', alert_id=a.alert_id) }}">
+                        {{ csrf() }}
+                        <div class="field">
+                            <label for="case_analyst">Assign to</label>
+                            <select id="case_analyst" name="analyst_id" required>{{ analyst_options(analysts, f.get('analyst_id'), 'Choose analyst') }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="case_priority">Priority</label>
+                            <select id="case_priority" name="priority" required>{{ options(choices.priority, f.get('priority', a.severity)) }}</select>
+                        </div>
+                        <div class="field">
+                            <label for="case_summary">Summary <span class="optional">(optional)</span></label>
+                            <textarea id="case_summary" name="summary">{{ f.get('summary', '') }}</textarea>
+                        </div>
+                        <div class="form-actions"><button class="button" type="submit">Open case</button></div>
+                    </form>
+                {% endif %}
+            </div>
+        </section>
+    </aside>
+</div>
+
+
+    <section class="section">
+        <div class="section-head"><h2 id="evidence">Evidence</h2></div>
+        <div class="table-wrap">
+            <table aria-labelledby="evidence">
+                <thead>
+                <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Source transaction</th>
+                    <th scope="col">Accounts</th>
+                    <th scope="col" class="num">Amount</th>
+                    <th scope="col">Description</th>
+                    <th scope="col">Details</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for e in evidence %}
+                    <tr>
+                        <td class="id">{{ e.evidence_id }}</td>
+                        <td class="nowrap">{{ e.evidence_type|label }}</td>
+                        <td class="nowrap">
+                            {% if e.source_transaction_id %}
+                                <a href="{{ url_for('transaction_detail', transaction_id=e.source_transaction_id) }}">Transaction {{ e.source_transaction_id }}</a>
+                                <br><span class="muted">{{ e.source_transaction_time|dt }}</span>
+                            {% else %}—{% endif %}
+                        </td>
+                        <td class="mono nowrap">{% if e.source_transaction_id %}{{ e.source_sender_account_number }} → {{ e.source_receiver_account_number }}{% else %}—{% endif %}</td>
+                        <td class="num">{% if e.source_amount is not none %}{{ amount(e.source_amount, e.source_currency_code) }}{% else %}—{% endif %}</td>
+                        <td class="wrap">{{ e.description }}{% if e.recorded_by_name %}<br><span class="muted">Recorded by {{ e.recorded_by_name }}</span>{% endif %}</td>
+                        <td>
+                            {% if e.evidence_data %}
+                                <details class="json"><summary>View data</summary><pre>{{ e.evidence_data|pretty_json }}</pre></details>
+                            {% else %}—{% endif %}
+                        </td>
+                    </tr>
+                {% else %}
+                    {{ empty_row(7, "No evidence recorded for this alert.") }}
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="section">
+        <div class="section-head"><h2 id="history">Status history</h2></div>
+        <div class="table-wrap">
+            <table aria-labelledby="history">
+                <thead>
+                <tr>
+                    <th scope="col">When</th>
+                    <th scope="col">From</th>
+                    <th scope="col">To</th>
+                    <th scope="col">By</th>
+                    <th scope="col">Reason</th>
+                </tr>
+                </thead>
+                <tbody>
+                {% for h in history %}
+                    <tr>
+                        <td class="nowrap">{{ h.changed_at|dt }}</td>
+                        <td>{{ badge(h.old_status) }}</td>
+                        <td>{{ badge(h.new_status) }}</td>
+                        <td>{{ h.changed_by_name or '—' }}</td>
+                        <td class="wrap">{{ h.reason or '—' }}</td>
+                    </tr>
+                {% else %}
+                    {{ empty_row(5, "No status changes yet. The alert has been " ~ (a.alert_status|label|lower) ~ " since it was created.") }}
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

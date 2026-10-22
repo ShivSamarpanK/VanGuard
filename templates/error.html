@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+{% set section = request.path.split('/')[1] if request.path.count('/') > 1 else '' %}
+{% set lists = {'transactions': 'Transactions', 'alerts': 'Alerts', 'cases': 'Cases', 'customers': 'Customers',
+                'accounts': 'Accounts', 'merchants': 'Merchants', 'analysts': 'Analysts'} %}
+<div class="panel" style="max-width: 640px">
+    <div class="panel-body">
+        <p class="muted" style="margin-bottom:0.3rem">Error {{ status }}</p>
+        <h1 style="margin-bottom:0.75rem">{{ title }}</h1>
+        <p role="alert">{{ error }}</p>
+        <div class="form-actions">
+            {% if section in lists %}
+                <a class="button" href="/{{ section }}">Back to {{ lists[section] }}</a>
+            {% endif %}
+            <a class="button secondary" href="{{ url_for('dashboard') }}">Dashboard</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

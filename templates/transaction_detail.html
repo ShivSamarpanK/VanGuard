@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, level, empty_row, amount with context %}
+{% block title %}Transaction {{ transaction.transaction_id }}{% endblock %}
+{% block content %}
+{% set t = transaction %}
+<div class="page-head">
+    <div>
+        <div class="breadcrumb"><a href="{{ url_for('transactions') }}">Transactions</a> / {{ t.transaction_id }}</div>
+        <h1>Transaction {{ t.transaction_id }}</h1>
+        <p class="mono">{{ t.reference_code }}</p>
+    </div>
+    <div class="form-actions">
+        {{ badge(t.transaction_status) }} {{ level(t.suspicion_level) }}
+    </div>
+</div>
+
+<div class="cols-2">
+    <section class="panel">
+        <div class="panel-body">
+            <h2>Transaction</h2>
+            <dl class="facts">
+                <dt>Amount</dt><dd>{{ amount(t.amount, t.currency_code) }}</dd>
+                <dt>Type</dt><dd>{{ t.transaction_type|label }}</dd>
+                <dt>Status</dt><dd>{{ badge(t.transaction_status) }}</dd>
+                <dt>Transaction time</dt><dd>{{ t.transaction_time|dt }}</dd>
+                <dt>Recorded</dt><dd>{{ t.created_at|dt }}</dd>
+                <dt>Sender</dt>
+                <dd><span class="mono">{{ t.sender_account_number }}</span><br><span class="muted">{{ t.sender_customer_name }} (customer {{ t.sender_customer_id }})</span></dd>
+                <dt>Receiver</dt>
+                <dd><span class="mono">{{ t.receiver_account_number }}</span><br><span class="muted">{{ t.receiver_customer_name }} (customer {{ t.receiver_customer_id }})</span></dd>
+                <dt>Merchant</dt><dd>{{ t.merchant_name or '—' }}</dd>
+            </dl>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-body">
+            <h2>Risk assessment</h2>
+            {% if t.assessment_id %}
+                <dl class="facts">
+                    <dt>Risk score</dt><dd><strong>{{ t.risk_score }}</strong> / 100</dd>
+                    <dt>Suspicion level</dt><dd>{{ badge(t.suspicion_level) }}</dd>
+                    <dt>Primary pattern</dt><dd>{{ t.primary_pattern|label }}</dd>
+                    <dt>Assessment</dt><dd>#{{ t.assessment_id }}, version {{ t.assessment_version }}</dd>
+                    <dt>Assessed</dt><dd>{{ t.assessed_at|dt }}</dd>
+                    {% if t.recommended_action %}<dt>Recommended action</dt><dd>{{ t.recommended_action }}</dd>{% endif %}
+                    <dt>Alert</dt>
+                    <dd>
+                        {% if t.alert_id %}
+                            <a href="{{ url_for('alert_detail', alert_id=t.alert_id) }}">Alert {{ t.alert_id }}</a>
+                            {{ badge(t.alert_severity) }} {{ badge(t.alert_status) }}
+                        {% else %}
+                            <span class="muted">None (alerts are raised for HIGH and CRITICAL only)</span>
+                        {% endif %}
+                    </dd>
+                </dl>
+                {% if t.assessment_notes %}<div class="note">{{ t.assessment_notes }}</div>{% endif %}
+            {% else %}
+                <p class="muted">Not assessed (status {{ t.transaction_status }}). Only COMPLETED transactions are assessed.</p>
+            {% endif %}
+        </div>
+    </section>
+</div>
+
+<section class="section">
+    <div class="section-head"><h2 id="signals">Risk signals</h2></div>
+    <div class="table-wrap">
+        <table aria-labelledby="signals">
+            <thead>
+            <tr>
+                <th scope="col">Rule</th>
+                <th scope="col">Signal</th>
+                <th scope="col" class="num">Contribution</th>
+                <th scope="col">Description</th>
+                <th scope="col">Evidence summary</th>
+                <th scope="col">Detected</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for s in signals %}
+                <tr>
+                    <td class="nowrap">R{{ s.rule_id }} · {{ s.rule_name }}</td>
+                    <td>{{ s.signal_type|label }}</td>
+                    <td class="num">{{ s.score_contribution }}</td>
+                    <td class="wrap">{{ s.description }}</td>
+                    <td class="wrap">{{ s.evidence_summary or '—' }}</td>
+                    <td class="nowrap">{{ s.detected_at|dt }}</td>
+                </tr>
+            {% else %}
+                {{ empty_row(6, "No rules fired for this transaction." if t.assessment_id else "No signals: the transaction has not been assessed.") }}
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

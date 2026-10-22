@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, empty_row, pager with context %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+{% set f = form if failed_form == 'create_customer' else {} %}
+<div class="page-head">
+    <div>
+        <h1>Customers</h1>
+        <p>Account holders. Sorted by name.</p>
+    </div>
+</div>
+
+<details class="add-form"{% if f %} open{% endif %}>
+    <summary>Add customer</summary>
+    <form class="panel-body" method="post" action="{{ url_for('create_customer') }}">
+        {{ csrf() }}
+        <div class="form-grid two">
+            <div class="field full">
+                <label for="full_name">Full name</label>
+                <input id="full_name" name="full_name" maxlength="150" required value="{{ f.get('full_name', '') }}">
+            </div>
+            <div class="field">
+                <label for="email">Email <span class="optional">(optional)</span></label>
+                <input id="email" name="email" type="email" maxlength="254" value="{{ f.get('email', '') }}">
+            </div>
+            <div class="field">
+                <label for="phone">Phone <span class="optional">(optional)</span></label>
+                <input id="phone" name="phone" type="tel" maxlength="20" value="{{ f.get('phone', '') }}">
+            </div>
+            <div class="form-actions full"><button class="button" type="submit">Add customer</button></div>
+        </div>
+    </form>
+</details>
+
+<div class="table-wrap">
+    <table aria-label="Customers">
+        <thead>
+        <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Name</th>
+            <th scope="col">Email</th>
+            <th scope="col">Phone</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="num">Accounts</th>
+            <th scope="col">Created</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for c in items %}
+            <tr>
+                <td class="id">{{ c.customer_id }}</td>
+                <td>{{ c.full_name }}</td>
+                <td>{{ c.email or '—' }}</td>
+                <td class="nowrap">{{ c.phone or '—' }}</td>
+                <td>{{ badge(c.status) }}</td>
+                <td class="num"><a href="{{ url_for('accounts', customer_id=c.customer_id) }}" aria-label="{{ c.account_count }} accounts of {{ c.full_name }}">{{ c.account_count }}</a></td>
+                <td class="nowrap">{{ c.created_at|dt }}</td>
+            </tr>
+        {% else %}
+            {{ empty_row(7, "No more customers on this page." if page > 1 else "No customers added yet.") }}
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{{ pager(page, page_size, items|length) }}
+{% endblock %}

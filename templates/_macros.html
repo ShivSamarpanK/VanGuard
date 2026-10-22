@@ -1,0 +1,53 @@
+{# Shared building blocks. Display only: no data is created here. #}
+
+{% macro badge(value) -%}
+    {%- if value -%}
+        <span class="badge {{ value|lower|replace('_', '-') }}">{{ value|label }}</span>
+    {%- else -%}
+        <span class="muted">—</span>
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro level(value) -%}
+    {%- if value -%}{{ badge(value) }}{%- else -%}<span class="muted">Not assessed</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro options(values, selected, blank=None) -%}
+    {%- if blank is not none %}<option value="">{{ blank }}</option>{% endif -%}
+    {%- for v in values %}
+        <option value="{{ v }}"{% if selected is not none and v|string == selected|string %} selected{% endif %}>{{ v|label }}</option>
+    {%- endfor -%}
+{%- endmacro %}
+
+{% macro analyst_options(analysts, selected, blank=None) -%}
+    {%- if blank is not none %}<option value="">{{ blank }}</option>{% endif -%}
+    {%- for a in analysts %}
+        <option value="{{ a.analyst_id }}"{% if selected is not none and a.analyst_id|string == selected|string %} selected{% endif %}>{{ a.full_name }} (#{{ a.analyst_id }})</option>
+    {%- endfor -%}
+{%- endmacro %}
+
+{% macro csrf() -%}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{%- endmacro %}
+
+{# Empty-state row spanning the whole table. #}
+{% macro empty_row(colspan, text) -%}
+    <tr><td class="empty" colspan="{{ colspan }}">{{ text }}</td></tr>
+{%- endmacro %}
+
+{# "Previous / Next": Next only when a full page came back. #}
+{% macro pager(page, page_size, count) -%}
+    {%- if page > 1 or count == page_size %}
+        <nav class="pager" aria-label="Pagination">
+            <span>Page {{ page }}</span>
+            <span class="links">
+                {% if page > 1 %}<a class="button secondary" href="{{ page_url(page - 1) }}">Previous</a>{% endif %}
+                {% if count == page_size %}<a class="button secondary" href="{{ page_url(page + 1) }}">Next</a>{% endif %}
+            </span>
+        </nav>
+    {%- endif %}
+{%- endmacro %}
+
+{% macro amount(value, currency) -%}
+    {{ value|money }} <span class="muted">{{ currency }}</span>
+{%- endmacro %}

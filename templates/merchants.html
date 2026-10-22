@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, empty_row, pager with context %}
+{% block title %}Merchants{% endblock %}
+{% block content %}
+{% set f = form if failed_form == 'create_merchant' else {} %}
+<div class="page-head">
+    <div>
+        <h1>Merchants</h1>
+        <p>Optional counterparties for payments. Sorted by name.</p>
+    </div>
+</div>
+
+<details class="add-form"{% if f %} open{% endif %}>
+    <summary>Add merchant</summary>
+    <form class="panel-body" method="post" action="{{ url_for('create_merchant') }}">
+        {{ csrf() }}
+        <div class="form-grid two">
+            <div class="field">
+                <label for="merchant_name">Name</label>
+                <input id="merchant_name" name="merchant_name" maxlength="150" required value="{{ f.get('merchant_name', '') }}">
+            </div>
+            <div class="field">
+                <label for="merchant_category">Category <span class="optional">(optional)</span></label>
+                <input id="merchant_category" name="merchant_category" maxlength="80" value="{{ f.get('merchant_category', '') }}">
+            </div>
+            <div class="form-actions full"><button class="button" type="submit">Add merchant</button></div>
+        </div>
+    </form>
+</details>
+
+<div class="table-wrap">
+    <table aria-label="Merchants">
+        <thead>
+        <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Name</th>
+            <th scope="col">Category</th>
+            <th scope="col">Status</th>
+            <th scope="col">Created</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for m in items %}
+            <tr>
+                <td class="id">{{ m.merchant_id }}</td>
+                <td>{{ m.merchant_name }}</td>
+                <td>{{ m.merchant_category or '—' }}</td>
+                <td>{{ badge(m.status) }}</td>
+                <td class="nowrap">{{ m.created_at|dt }}</td>
+            </tr>
+        {% else %}
+            {{ empty_row(5, "No more merchants on this page." if page > 1 else "No merchants added yet.") }}
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{{ pager(page, page_size, items|length) }}
+{% endblock %}

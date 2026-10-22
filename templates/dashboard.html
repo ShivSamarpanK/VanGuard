@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, level, empty_row, amount with context %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Dashboard</h1>
+        <p>Current monitoring totals from the database.</p>
+    </div>
+    <a class="button" href="{{ url_for('new_transaction') }}">Record transaction</a>
+</div>
+
+<section aria-label="Summary">
+    <div class="stats">
+        <a class="stat" href="{{ url_for('transactions') }}">
+            <div class="stat-label">Total transactions</div>
+            <div class="stat-value">{{ summary.total_transactions }}</div>
+        </a>
+        <div class="stat">
+            <div class="stat-label">Assessed</div>
+            <div class="stat-value">{{ summary.assessed_transactions }}</div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">Suspicious (high + critical)</div>
+            <div class="stat-value">{{ summary.suspicious_transactions }}</div>
+        </div>
+        <a class="stat" href="{{ url_for('alerts') }}">
+            <div class="stat-label">Open alerts</div>
+            <div class="stat-value">{{ summary.open_alerts }}</div>
+        </a>
+        <div class="stat">
+            <div class="stat-label">Unresolved high/critical alerts</div>
+            <div class="stat-value">{{ summary.high_critical_alerts }}</div>
+        </div>
+        <a class="stat" href="{{ url_for('cases') }}">
+            <div class="stat-label">Open cases</div>
+            <div class="stat-value">{{ summary.open_cases }}</div>
+        </a>
+    </div>
+</section>
+
+<section class="section">
+    <div class="section-head"><h2 id="dist">Risk distribution</h2></div>
+    {% set peak = risk_distribution|map(attribute='assessment_count')|max if risk_distribution else 0 %}
+    <div class="table-wrap">
+        <table aria-labelledby="dist">
+            <thead>
+            <tr>
+                <th scope="col">Suspicion level</th>
+                <th scope="col">Score band</th>
+                <th scope="col" class="num">Assessments</th>
+                <th scope="col" style="width:40%">Share</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% set bands = {'NORMAL': '0–19', 'LOW': '20–39', 'MEDIUM': '40–59', 'HIGH': '60–79', 'CRITICAL': '80–100'} %}
+            {% for row in risk_distribution %}
+                <tr>
+                    <td><a href="{{ url_for('transactions', level=row.suspicion_level) }}">{{ badge(row.suspicion_level) }}</a></td>
+                    <td class="muted">{{ bands.get(row.suspicion_level, '') }}</td>
+                    <td class="num">{{ row.assessment_count }}</td>
+                    <td>
+                        <div class="bar" role="presentation">
+                            <span style="width: {{ (row.assessment_count / peak * 100) if peak else 0 }}%"></span>
+                        </div>
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if not peak %}<p class="muted" style="margin-top:0.6rem">No transactions have been assessed yet.</p>{% endif %}
+</section>
+
+<section class="section">
+    <div class="section-head">
+        <h2 id="recent-tx">Recent transactions</h2>
+        <a href="{{ url_for('transactions') }}">All transactions</a>
+    </div>
+    <div class="table-wrap">
+        <table aria-labelledby="recent-tx">
+            <thead>
+            <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Time</th>
+                <th scope="col">Sender → receiver</th>
+                <th scope="col" class="num">Amount</th>
+                <th scope="col">Status</th>
+                <th scope="col">Level</th>
+                <th scope="col" class="num">Score</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for t in recent_transactions %}
+                <tr>
+                    <td class="id"><a href="{{ url_for('transaction_detail', transaction_id=t.transaction_id) }}">Transaction {{ t.transaction_id }}</a></td>
+                    <td class="nowrap">{{ t.transaction_time|dt }}</td>
+                    <td class="nowrap mono">{{ t.sender_account_number }} → {{ t.receiver_account_number }}</td>
+                    <td class="num">{{ amount(t.amount, t.currency_code) }}</td>
+                    <td>{{ badge(t.transaction_status) }}</td>
+                    <td>{{ level(t.suspicion_level) }}</td>
+                    <td class="num">{{ t.risk_score if t.risk_score is not none else '—' }}</td>
+                </tr>
+            {% else %}
+                {{ empty_row(7, "No transactions recorded yet.") }}
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="section">
+    <div class="section-head">
+        <h2 id="recent-alerts">Recent alerts</h2>
+        <a href="{{ url_for('alerts') }}">All alerts</a>
+    </div>
+    <div class="table-wrap">
+        <table aria-labelledby="recent-alerts">
+            <thead>
+            <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Created</th>
+                <th scope="col">Title</th>
+                <th scope="col">Severity</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="num">Score</th>
+                <th scope="col">Case</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for a in recent_alerts %}
+                <tr>
+                    <td class="id"><a href="{{ url_for('alert_detail', alert_id=a.alert_id) }}">Alert {{ a.alert_id }}</a></td>
+                    <td class="nowrap">{{ a.alert_created_at|dt }}</td>
+                    <td class="wrap">{{ a.title }}</td>
+                    <td>{{ badge(a.severity) }}</td>
+                    <td>{{ badge(a.alert_status) }}</td>
+                    <td class="num">{{ a.risk_score if a.risk_score is not none else '—' }}</td>
+                    <td class="nowrap">{% if a.case_id %}<a href="{{ url_for('case_detail', case_id=a.case_id) }}">Case {{ a.case_id }}</a>{% else %}<span class="muted">None</span>{% endif %}</td>
+                </tr>
+            {% else %}
+                {{ empty_row(7, "No alerts raised yet. Alerts are created only for HIGH and CRITICAL assessments.") }}
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

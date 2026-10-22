@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, options, empty_row, pager, amount with context %}
+{% block title %}Alerts{% endblock %}
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Alerts</h1>
+        <p>{% if q %}Search results for “{{ q }}”.{% else %}Raised automatically for HIGH and CRITICAL assessments. Newest first.{% endif %}</p>
+    </div>
+</div>
+
+<form class="filters" method="get" action="{{ url_for('search_alerts') }}" role="search">
+    <div class="field wide">
+        <label for="q">Search</label>
+        <input id="q" name="q" type="search" maxlength="100" required value="{{ q or '' }}"
+               placeholder="Alert ID, transaction ID, title or alert type">
+    </div>
+    <div class="form-actions">
+        <button class="button" type="submit">Search</button>
+        {% if q %}<a class="button secondary" href="{{ url_for('alerts') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% if not q %}
+<form class="filters" method="get" action="{{ url_for('alerts') }}">
+    <div class="field">
+        <label for="status">Status</label>
+        <select id="status" name="status">{{ options(choices.alert_status, filters.status, 'Any status') }}</select>
+    </div>
+    <div class="field">
+        <label for="severity">Severity</label>
+        <select id="severity" name="severity">{{ options(choices.severity, filters.severity, 'Any severity') }}</select>
+    </div>
+    <div class="form-actions">
+        <button class="button secondary" type="submit">Apply filters</button>
+        <a class="button secondary" href="{{ url_for('alerts') }}">Reset</a>
+    </div>
+</form>
+{% endif %}
+
+<div class="table-wrap">
+    <table aria-label="Alerts">
+        <thead>
+        <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Created</th>
+            <th scope="col">Title</th>
+            <th scope="col">Severity</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="num">Score</th>
+            <th scope="col" class="num">Amount</th>
+            <th scope="col">Transaction</th>
+            <th scope="col">Case</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for a in items %}
+            <tr>
+                <td class="id"><a href="{{ url_for('alert_detail', alert_id=a.alert_id) }}">Alert {{ a.alert_id }}</a></td>
+                <td class="nowrap">{{ a.alert_created_at|dt }}</td>
+                <td class="wrap">{{ a.title }}</td>
+                <td>{{ badge(a.severity) }}</td>
+                <td>{{ badge(a.alert_status) }}</td>
+                <td class="num">{{ a.risk_score if a.risk_score is not none else '—' }}</td>
+                <td class="num">{{ amount(a.amount, a.currency_code) }}</td>
+                <td class="nowrap"><a href="{{ url_for('transaction_detail', transaction_id=a.transaction_id) }}">Transaction {{ a.transaction_id }}</a></td>
+                <td class="nowrap">
+                    {% if a.case_id %}<a href="{{ url_for('case_detail', case_id=a.case_id) }}">Case {{ a.case_id }}</a> {{ badge(a.case_status) }}
+                    {% else %}<span class="muted">None</span>{% endif %}
+                </td>
+            </tr>
+        {% else %}
+            {% if q %}
+                {{ empty_row(9, "No alerts match this search.") }}
+            {% elif page > 1 %}
+                {{ empty_row(9, "No more alerts on this page.") }}
+            {% elif filters.status or filters.severity %}
+                {{ empty_row(9, "No alerts match these filters.") }}
+            {% else %}
+                {{ empty_row(9, "No alerts raised yet.") }}
+            {% endif %}
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{{ pager(page, page_size, items|length) }}
+{% endblock %}

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %} · VanGuard</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+{% set nav_items = [
+    ('/', 'Dashboard'),
+    ('/transactions', 'Transactions'),
+    ('/alerts', 'Alerts'),
+    ('/cases', 'Cases'),
+    ('/customers', 'Customers'),
+    ('/accounts', 'Accounts'),
+    ('/merchants', 'Merchants'),
+    ('/analysts', 'Analysts'),
+] %}
+<header class="site-header">
+    <div class="inner">
+        <a class="brand" href="{{ url_for('dashboard') }}">VanGuard <span>AML</span></a>
+        <nav class="nav" aria-label="Main">
+            {% for path, label in nav_items %}
+                {% set current = request.path == '/' if path == '/' else (request.path == path or request.path.startswith(path ~ '/')) %}
+                <a href="{{ path }}"{% if current %} aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </nav>
+    </div>
+</header>
+
+<main id="content">
+    {% if messages or failed_form %}
+        <div class="messages">
+            {% if failed_form %}
+                <div class="message error" role="alert"><strong>Not saved:</strong> {{ error }}</div>
+            {% endif %}
+            {% if messages %}
+                <div role="status" class="messages">
+                    {% for m in messages %}
+                        <div class="message {{ m.category }}">{{ m.text }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+    VanGuard — AML transaction investigation. Times are shown in the database time zone. Monitoring only: account balances are never changed.
+</footer>
+</body>
+</html>

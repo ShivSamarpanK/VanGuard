@@ -1,6 +1,6 @@
-"""VanGuard Flask application (backend only).
+"""VanGuard Flask application.
 
-Request flow (Section 2):  HTTP request -> route below -> db.py ->
+Request flow (Section 2):  browser -> route below -> db.py ->
 approved PostgreSQL function/procedure -> tables.
 
 Rules followed here:
@@ -8,20 +8,21 @@ Rules followed here:
     db.open_session(); there is no SQL in this file.
   * Flask only checks the *shape* of input (required fields, numbers, dates).
     All business rules and AML logic live in PL/pgSQL.
-  * GET routes return JSON until the frontend is approved; POST routes use
-    Post/Redirect/Get (303) and report the outcome as a flash message.
+  * GET routes render Jinja templates. POST routes use Post/Redirect/Get (303)
+    and report the outcome as a flash message. A POST that fails with a
+    400/404/409 renders its page again with the error and the user's input.
   * Every POST must carry the session's CSRF token.
 """
 
 import hmac
+import json
 import logging
 import os
 import secrets
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from flask import Flask, abort, get_flashed_messages, flash, jsonify, redirect, request, session, url_for
-from flask.json.provider import DefaultJSONProvider
+from flask import Flask, abort, flash, get_flashed_messages, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 import db
@@ -29,18 +30,46 @@ from config import Config
 
 PAGE_SIZE = 25          # rows per list page
 RECENT_LIMIT = 10       # rows in the dashboard "recent" lists
+PICKLIST_BATCH = 500    # largest page the read functions allow (used to fill <select> lists)
 
+# Fixed value lists for <select> inputs. They mirror the CHECK constraints in
+# database/schema.sql and are a convenience only: the routines validate again.
+CHOICES = {
+    "transaction_status": ["PENDING", "COMPLETED", "FAILED", "REVERSED"],
+    "transaction_type": ["TRANSFER", "PAYMENT"],      # the only types sp_process_transaction accepts
+    "level": ["NORMAL", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
+    "severity": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+    "alert_status": ["OPEN", "UNDER_REVIEW", "ESCALATED", "RESOLVED", "CLOSED"],
+    "case_status": ["OPEN", "IN_PROGRESS", "CLOSED"],
+    "priority": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+    "action_type": ["TRANSACTION_REVIEWED", "EVIDENCE_ADDED", "NOTE_ADDED", "OTHER"],
+    "account_type": ["SAVINGS", "CURRENT", "BUSINESS", "OTHER"],
+    "analyst_role": ["AML_ANALYST", "SENIOR_ANALYST", "SUPERVISOR"],
+}
 
-class VanGuardJSONProvider(DefaultJSONProvider):
-    """Exact decimals as strings and timestamps in ISO 8601."""
+# Status changes the database allows (sp_update_alert_status / sp_update_case_status).
+# Only used to offer sensible options; the procedures enforce the same matrix.
+ALERT_NEXT = {
+    "OPEN": ["UNDER_REVIEW", "ESCALATED", "CLOSED"],
+    "UNDER_REVIEW": ["ESCALATED", "RESOLVED", "CLOSED"],
+    "ESCALATED": ["UNDER_REVIEW", "RESOLVED", "CLOSED"],
+    "RESOLVED": ["UNDER_REVIEW", "CLOSED"],
+    "CLOSED": [],
+}
+CASE_NEXT = {
+    "OPEN": ["IN_PROGRESS", "CLOSED"],
+    "IN_PROGRESS": ["OPEN", "CLOSED"],
+    "CLOSED": [],
+}
 
-    @staticmethod
-    def default(value):
-        if isinstance(value, Decimal):
-            return str(value)
-        if isinstance(value, (datetime, date)):
-            return value.isoformat()
-        return DefaultJSONProvider.default(value)
+ERROR_TITLES = {
+    400: "Request not accepted",
+    404: "Not found",
+    405: "Method not allowed",
+    409: "Action not allowed",
+    500: "Something went wrong",
+    503: "Database unavailable",
+}
 
 
 class InputError(Exception):
@@ -115,6 +144,17 @@ def page_offset():
     return page, (page - 1) * PAGE_SIZE
 
 
+def read_all(s, name, *args):
+    """Every row of a paginated read function, fetched in the largest allowed pages."""
+    rows, offset = [], 0
+    while True:
+        batch = s.read(name, *args, PICKLIST_BATCH, offset)
+        rows.extend(batch)
+        if len(batch) < PICKLIST_BATCH:
+            return rows
+        offset += PICKLIST_BATCH
+
+
 # ---------------------------------------------------------------------------
 # CSRF (standard library only)
 # ---------------------------------------------------------------------------
@@ -132,70 +172,84 @@ def check_csrf():
 
 
 # ---------------------------------------------------------------------------
+# Template filters (display formatting only)
+# ---------------------------------------------------------------------------
+def format_datetime(value):
+    return value.strftime("%Y-%m-%d %H:%M") if value else ""
+
+
+def format_datetime_input(value):
+    """Value for <input type="datetime-local">."""
+    return value.strftime("%Y-%m-%dT%H:%M") if value else ""
+
+
+def format_money(value):
+    return f"{value:,.2f}" if value is not None else ""
+
+
+def format_label(value):
+    """UNDER_REVIEW -> Under review."""
+    return str(value).replace("_", " ").capitalize() if value else ""
+
+
+def format_json(value):
+    return json.dumps(value, indent=2, sort_keys=True, default=str)
+
+
+# ---------------------------------------------------------------------------
 # Application factory
 # ---------------------------------------------------------------------------
 def create_app(config=None):
     config = config or Config()
 
     app = Flask(__name__)
-    app.json = VanGuardJSONProvider(app)
     app.config.update(
         SECRET_KEY=config.SECRET_KEY,
         SESSION_COOKIE_HTTPONLY=config.SESSION_COOKIE_HTTPONLY,
         SESSION_COOKIE_SAMESITE=config.SESSION_COOKIE_SAMESITE,
     )
+    app.jinja_env.filters.update(dt=format_datetime, dtinput=format_datetime_input,
+                                 money=format_money, label=format_label, pretty_json=format_json)
+    app.jinja_env.globals.update(choices=CHOICES, alert_next=ALERT_NEXT, case_next=CASE_NEXT)
     conninfo = config.conninfo()
 
     def database():
         """One connection + one transaction for this request."""
         return db.open_session(conninfo)
 
-    def page(payload, status=200):
-        """JSON response for GET routes (replaced by templates later)."""
-        payload["messages"] = [{"category": c, "text": t} for c, t in get_flashed_messages(with_categories=True)]
-        payload["csrf_token"] = csrf_token()
-        return jsonify(payload), status
+    @app.template_global()
+    def page_url(number):
+        """The current list URL with its filters kept and a different page number."""
+        args = request.args.to_dict()
+        args["page"] = number
+        return url_for(request.endpoint, **request.view_args, **args)
 
-    def not_found(what):
-        return jsonify({"error": f"{what} not found"}), 404
+    def show(built, status=200, **extra):
+        """Render a page built by one of the *_page() builders below."""
+        template, context = built
+        context.update({"error": None, "failed_form": None, "form": {}})
+        context.update(extra)
+        context["messages"] = [{"category": c, "text": t} for c, t in get_flashed_messages(with_categories=True)]
+        context["csrf_token"] = csrf_token()
+        return render_template(template, **context), status
 
-    @app.before_request
-    def protect_posts():
-        if request.method == "POST":
-            check_csrf()
+    def error_page(message, status):
+        return render_template("error.html", error=message, status=status,
+                               title=ERROR_TITLES.get(status, "Error"), messages=[]), status
 
-    # ---------------------------------------------------------------- errors
-    @app.errorhandler(InputError)
-    def handle_input_error(error):
-        return jsonify({"error": str(error)}), 400
-
-    @app.errorhandler(db.DatabaseError)
-    def handle_database_error(error):
-        return jsonify({"error": error.message}), error.status
-
-    @app.errorhandler(HTTPException)
-    def handle_http_error(error):
-        return jsonify({"error": error.description}), error.code
-
-    @app.errorhandler(Exception)
-    def handle_unexpected(error):
-        app.logger.exception("Unhandled error")
-        return jsonify({"error": "An unexpected error occurred."}), 500
-
-    # ------------------------------------------------------------- dashboard
-    @app.get("/")
-    def dashboard():
+    # ------------------------------------------------------------ page builders
+    # Each builder reads what one page needs through approved routines and
+    # returns (template, context), or None if the record does not exist.
+    def dashboard_page():
         with database() as s:
-            return page({
+            return "dashboard.html", {
                 "summary": s.read_one("fn_get_dashboard_summary"),
                 "recent_transactions": s.read("fn_get_recent_transactions", RECENT_LIMIT),
                 "recent_alerts": s.read("fn_get_recent_alerts", RECENT_LIMIT),
                 "risk_distribution": s.read("fn_get_risk_distribution"),
-            })
+            }
 
-    # ---------------------------------------------------------- transactions
-    @app.get("/transactions")
-    def transactions():
+    def transactions_page():
         number, offset = page_offset()
         filters = {
             "status": text_field(request.args, "status"),
@@ -206,24 +260,189 @@ def create_app(config=None):
         with database() as s:
             items = s.read("fn_get_transactions", filters["status"], filters["level"],
                            filters["from"], filters["to"], PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE, "filters": filters})
+        return "transactions.html", {"items": items, "page": number, "page_size": PAGE_SIZE,
+                                     "filters": filters, "q": None}
 
-    @app.get("/transactions/search")
-    def search_transactions():
+    def search_transactions_page():
         number, offset = page_offset()
         query = text_field(request.args, "q", required=True)
         with database() as s:
             items = s.read("fn_search_transactions", query, PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE, "q": query})
+        return "transactions.html", {"items": items, "page": number, "page_size": PAGE_SIZE,
+                                     "filters": {}, "q": query}
 
-    @app.get("/transactions/<int:transaction_id>")
-    def transaction_detail(transaction_id):
+    def transaction_form_page():
+        with database() as s:
+            accounts = read_all(s, "fn_get_accounts", None)
+            merchants = read_all(s, "fn_get_merchants")
+        # A fresh one-time reference per form: a double submit becomes a harmless replay.
+        return "transaction_form.html", {"accounts": accounts, "merchants": merchants,
+                                         "reference_code": secrets.token_hex(8)}
+
+    def transaction_page(transaction_id):
         with database() as s:
             transaction = s.read_one("fn_get_transaction_details", transaction_id)
             if transaction is None:
-                return not_found("Transaction")
+                return None
             signals = s.read("fn_get_transaction_signals", transaction_id)
-        return page({"transaction": transaction, "signals": signals})
+        return "transaction_detail.html", {"transaction": transaction, "signals": signals}
+
+    def alerts_page():
+        number, offset = page_offset()
+        filters = {
+            "status": text_field(request.args, "status"),
+            "severity": text_field(request.args, "severity"),
+        }
+        with database() as s:
+            items = s.read("fn_get_alerts", filters["status"], filters["severity"], PAGE_SIZE, offset)
+        return "alerts.html", {"items": items, "page": number, "page_size": PAGE_SIZE,
+                               "filters": filters, "q": None}
+
+    def search_alerts_page():
+        number, offset = page_offset()
+        query = text_field(request.args, "q", required=True)
+        with database() as s:
+            items = s.read("fn_search_alerts", query, PAGE_SIZE, offset)
+        return "alerts.html", {"items": items, "page": number, "page_size": PAGE_SIZE,
+                               "filters": {}, "q": query}
+
+    def alert_page(alert_id):
+        with database() as s:
+            alert = s.read_one("fn_get_alert_details", alert_id)
+            if alert is None:
+                return None
+            evidence = s.read("fn_get_alert_evidence", alert_id)
+            history = s.read("fn_get_alert_status_history", alert_id)
+            analysts = s.read("fn_get_analysts", True)
+        return "alert_detail.html", {"alert": alert, "evidence": evidence, "history": history,
+                                     "analysts": analysts}
+
+    def cases_page():
+        number, offset = page_offset()
+        filters = {
+            "status": text_field(request.args, "status"),
+            "priority": text_field(request.args, "priority"),
+            "assigned_to": int_field(request.args, "assigned_to"),
+        }
+        with database() as s:
+            items = s.read("fn_get_investigation_cases", filters["status"], filters["priority"],
+                           filters["assigned_to"], PAGE_SIZE, offset)
+            analysts = s.read("fn_get_analysts", False)
+        return "cases.html", {"items": items, "page": number, "page_size": PAGE_SIZE,
+                              "filters": filters, "analysts": analysts}
+
+    def case_page(case_id):
+        with database() as s:
+            case = s.read_one("fn_get_case_details", case_id)
+            if case is None:
+                return None
+            actions = s.read("fn_get_case_action_history", case_id)
+            analysts = s.read("fn_get_analysts", True)
+        return "case_detail.html", {"case": case, "actions": actions, "analysts": analysts}
+
+    def customers_page():
+        number, offset = page_offset()
+        with database() as s:
+            items = s.read("fn_get_customers", PAGE_SIZE, offset)
+        return "customers.html", {"items": items, "page": number, "page_size": PAGE_SIZE}
+
+    def accounts_page():
+        number, offset = page_offset()
+        customer_id = int_field(request.args, "customer_id")
+        with database() as s:
+            items = s.read("fn_get_accounts", customer_id, PAGE_SIZE, offset)
+            customers = read_all(s, "fn_get_customers")
+        return "accounts.html", {"items": items, "page": number, "page_size": PAGE_SIZE,
+                                 "filters": {"customer_id": customer_id}, "customers": customers}
+
+    def analysts_page():
+        with database() as s:
+            items = s.read("fn_get_analysts", False)
+        return "analysts.html", {"items": items}
+
+    def merchants_page():
+        number, offset = page_offset()
+        with database() as s:
+            items = s.read("fn_get_merchants", PAGE_SIZE, offset)
+        return "merchants.html", {"items": items, "page": number, "page_size": PAGE_SIZE}
+
+    # POST endpoint -> (builder of the page that holds its form, record name for 404s)
+    FORM_PAGES = {
+        "submit_transaction": (transaction_form_page, None),
+        "update_alert_status": (alert_page, "Alert"),
+        "create_case": (alert_page, "Alert"),
+        "assign_analyst": (case_page, "Case"),
+        "add_case_action": (case_page, "Case"),
+        "update_case_status": (case_page, "Case"),
+        "create_customer": (customers_page, None),
+        "create_account": (accounts_page, None),
+        "create_analyst": (analysts_page, None),
+        "create_merchant": (merchants_page, None),
+    }
+
+    def render_or_404(built, what):
+        if built is None:
+            return error_page(f"{what} not found", 404)
+        return show(built)
+
+    @app.before_request
+    def protect_posts():
+        if request.method == "POST":
+            check_csrf()
+
+    # ---------------------------------------------------------------- errors
+    def request_error(message, status):
+        """A failed form POST shows its page again with the error; anything else gets an error page."""
+        target = FORM_PAGES.get(request.endpoint) if request.method == "POST" else None
+        if target is None or status not in (400, 404, 409):
+            return error_page(message, status)
+        builder, _ = target
+        try:
+            built = builder(**request.view_args)
+        except (db.DatabaseError, InputError):
+            return error_page(message, status)
+        if built is None:
+            return error_page(message, status)
+        return show(built, status=status, error=message, failed_form=request.endpoint, form=request.form)
+
+    @app.errorhandler(InputError)
+    def handle_input_error(error):
+        return request_error(str(error), 400)
+
+    @app.errorhandler(db.DatabaseError)
+    def handle_database_error(error):
+        return request_error(error.message, error.status)
+
+    @app.errorhandler(HTTPException)
+    def handle_http_error(error):
+        return error_page(error.description, error.code)
+
+    @app.errorhandler(Exception)
+    def handle_unexpected(error):
+        app.logger.exception("Unhandled error")
+        return error_page("An unexpected error occurred.", 500)
+
+    # ------------------------------------------------------------- dashboard
+    @app.get("/")
+    def dashboard():
+        return show(dashboard_page())
+
+    # ---------------------------------------------------------- transactions
+    @app.get("/transactions")
+    def transactions():
+        return show(transactions_page())
+
+    @app.get("/transactions/search")
+    def search_transactions():
+        return show(search_transactions_page())
+
+    @app.get("/transactions/<int:transaction_id>")
+    def transaction_detail(transaction_id):
+        return render_or_404(transaction_page(transaction_id), "Transaction")
+
+    @app.get("/transactions/new")
+    def new_transaction():
+        return show(transaction_form_page())
 
     @app.post("/transactions/new")
     def submit_transaction():
@@ -257,33 +476,15 @@ def create_app(config=None):
     # ---------------------------------------------------------------- alerts
     @app.get("/alerts")
     def alerts():
-        number, offset = page_offset()
-        filters = {
-            "status": text_field(request.args, "status"),
-            "severity": text_field(request.args, "severity"),
-        }
-        with database() as s:
-            items = s.read("fn_get_alerts", filters["status"], filters["severity"], PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE, "filters": filters})
+        return show(alerts_page())
 
     @app.get("/alerts/search")
     def search_alerts():
-        number, offset = page_offset()
-        query = text_field(request.args, "q", required=True)
-        with database() as s:
-            items = s.read("fn_search_alerts", query, PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE, "q": query})
+        return show(search_alerts_page())
 
     @app.get("/alerts/<int:alert_id>")
     def alert_detail(alert_id):
-        with database() as s:
-            alert = s.read_one("fn_get_alert_details", alert_id)
-            if alert is None:
-                return not_found("Alert")
-            evidence = s.read("fn_get_alert_evidence", alert_id)
-            history = s.read("fn_get_alert_status_history", alert_id)
-            analysts = s.read("fn_get_analysts", True)
-        return page({"alert": alert, "evidence": evidence, "history": history, "analysts": analysts})
+        return render_or_404(alert_page(alert_id), "Alert")
 
     @app.post("/alerts/<int:alert_id>/status")
     def update_alert_status(alert_id):
@@ -316,26 +517,11 @@ def create_app(config=None):
     # ----------------------------------------------------------------- cases
     @app.get("/cases")
     def cases():
-        number, offset = page_offset()
-        filters = {
-            "status": text_field(request.args, "status"),
-            "priority": text_field(request.args, "priority"),
-            "assigned_to": int_field(request.args, "assigned_to"),
-        }
-        with database() as s:
-            items = s.read("fn_get_investigation_cases", filters["status"], filters["priority"],
-                           filters["assigned_to"], PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE, "filters": filters})
+        return show(cases_page())
 
     @app.get("/cases/<int:case_id>")
     def case_detail(case_id):
-        with database() as s:
-            case = s.read_one("fn_get_case_details", case_id)
-            if case is None:
-                return not_found("Case")
-            actions = s.read("fn_get_case_action_history", case_id)
-            analysts = s.read("fn_get_analysts", True)
-        return page({"case": case, "actions": actions, "analysts": analysts})
+        return render_or_404(case_page(case_id), "Case")
 
     @app.post("/cases/<int:case_id>/assign")
     def assign_analyst(case_id):
@@ -374,10 +560,7 @@ def create_app(config=None):
     # ----------------------------------------------- master data (P3-T0)
     @app.get("/customers")
     def customers():
-        number, offset = page_offset()
-        with database() as s:
-            items = s.read("fn_get_customers", PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE})
+        return show(customers_page())
 
     @app.post("/customers")
     def create_customer():
@@ -390,12 +573,7 @@ def create_app(config=None):
 
     @app.get("/accounts")
     def accounts():
-        number, offset = page_offset()
-        customer_id = int_field(request.args, "customer_id")
-        with database() as s:
-            items = s.read("fn_get_accounts", customer_id, PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE,
-                     "filters": {"customer_id": customer_id}})
+        return show(accounts_page())
 
     @app.post("/accounts")
     def create_account():
@@ -410,6 +588,10 @@ def create_app(config=None):
         flash(f"Account {result['p_account_id']} created for customer {customer_id}.", "success")
         return redirect(url_for("accounts", customer_id=customer_id), code=303)
 
+    @app.get("/analysts")
+    def analysts():
+        return show(analysts_page())
+
     @app.post("/analysts")
     def create_analyst():
         form = request.form
@@ -418,16 +600,11 @@ def create_app(config=None):
                             text_field(form, "email", required=True),
                             text_field(form, "role"), text_field(form, "department"))
         flash(f"Analyst {result['p_analyst_id']} created.", "success")
-        # There is no analyst list page in the approved route set; the
-        # dashboard is the neutral landing page.
-        return redirect(url_for("dashboard"), code=303)
+        return redirect(url_for("analysts"), code=303)
 
     @app.get("/merchants")
     def merchants():
-        number, offset = page_offset()
-        with database() as s:
-            items = s.read("fn_get_merchants", PAGE_SIZE, offset)
-        return page({"items": items, "page": number, "page_size": PAGE_SIZE})
+        return show(merchants_page())
 
     @app.post("/merchants")
     def create_merchant():

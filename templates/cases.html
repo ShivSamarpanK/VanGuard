@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, options, analyst_options, empty_row, pager with context %}
+{% block title %}Cases{% endblock %}
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Investigation cases</h1>
+        <p>Cases are opened from an alert. Newest first.</p>
+    </div>
+</div>
+
+<form class="filters" method="get" action="{{ url_for('cases') }}">
+    <div class="field">
+        <label for="status">Status</label>
+        <select id="status" name="status">{{ options(choices.case_status, filters.status, 'Any status') }}</select>
+    </div>
+    <div class="field">
+        <label for="priority">Priority</label>
+        <select id="priority" name="priority">{{ options(choices.priority, filters.priority, 'Any priority') }}</select>
+    </div>
+    <div class="field">
+        <label for="assigned_to">Assigned to</label>
+        <select id="assigned_to" name="assigned_to">{{ analyst_options(analysts, filters.assigned_to, 'Anyone') }}</select>
+    </div>
+    <div class="form-actions">
+        <button class="button secondary" type="submit">Apply filters</button>
+        <a class="button secondary" href="{{ url_for('cases') }}">Reset</a>
+    </div>
+</form>
+
+<div class="table-wrap">
+    <table aria-label="Investigation cases">
+        <thead>
+        <tr>
+            <th scope="col">Case</th>
+            <th scope="col">Opened</th>
+            <th scope="col">Priority</th>
+            <th scope="col">Status</th>
+            <th scope="col">Alert</th>
+            <th scope="col">Severity</th>
+            <th scope="col">Alert status</th>
+            <th scope="col">Assigned to</th>
+            <th scope="col">Closed</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for c in items %}
+            <tr>
+                <td class="id"><a href="{{ url_for('case_detail', case_id=c.case_id) }}">Case {{ c.case_id }}</a></td>
+                <td class="nowrap">{{ c.opened_at|dt }}</td>
+                <td>{{ badge(c.priority) }}</td>
+                <td>{{ badge(c.case_status) }}</td>
+                <td class="wrap"><a href="{{ url_for('alert_detail', alert_id=c.alert_id) }}">Alert {{ c.alert_id }}</a><br><span class="muted">{{ c.alert_title }}</span></td>
+                <td>{{ badge(c.alert_severity) }}</td>
+                <td>{{ badge(c.alert_status) }}</td>
+                <td>{% if c.assigned_to %}{{ c.assigned_analyst_name }}{% if c.assigned_analyst_status != 'ACTIVE' %} {{ badge(c.assigned_analyst_status) }}{% endif %}{% else %}<span class="muted">Unassigned</span>{% endif %}</td>
+                <td class="nowrap">{{ c.closed_at|dt or '—' }}</td>
+            </tr>
+        {% else %}
+            {% if page > 1 %}
+                {{ empty_row(9, "No more cases on this page.") }}
+            {% elif filters.status or filters.priority or filters.assigned_to %}
+                {{ empty_row(9, "No cases match these filters.") }}
+            {% else %}
+                {{ empty_row(9, "No investigation cases opened yet.") }}
+            {% endif %}
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{{ pager(page, page_size, items|length) }}
+{% endblock %}

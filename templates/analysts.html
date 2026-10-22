@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, options, csrf, empty_row with context %}
+{% block title %}Analysts{% endblock %}
+{% block content %}
+{% set f = form if failed_form == 'create_analyst' else {} %}
+<div class="page-head">
+    <div>
+        <h1>Analysts</h1>
+        <p>People who review alerts and work cases. Only active analysts can be assigned.</p>
+    </div>
+</div>
+
+<details class="add-form"{% if f or not items %} open{% endif %}>
+    <summary>Add analyst</summary>
+    <form class="panel-body" method="post" action="{{ url_for('create_analyst') }}">
+        {{ csrf() }}
+        <div class="form-grid two">
+            <div class="field">
+                <label for="full_name">Full name</label>
+                <input id="full_name" name="full_name" maxlength="150" required value="{{ f.get('full_name', '') }}">
+            </div>
+            <div class="field">
+                <label for="email">Email</label>
+                <input id="email" name="email" type="email" maxlength="254" required value="{{ f.get('email', '') }}">
+            </div>
+            <div class="field">
+                <label for="role">Role</label>
+                <select id="role" name="role" required>{{ options(choices.analyst_role, f.get('role', 'AML_ANALYST')) }}</select>
+            </div>
+            <div class="field">
+                <label for="department">Department <span class="optional">(optional)</span></label>
+                <input id="department" name="department" maxlength="100" value="{{ f.get('department', '') }}">
+            </div>
+            <div class="form-actions full"><button class="button" type="submit">Add analyst</button></div>
+        </div>
+    </form>
+</details>
+
+<div class="table-wrap">
+    <table aria-label="Analysts">
+        <thead>
+        <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Name</th>
+            <th scope="col">Email</th>
+            <th scope="col">Role</th>
+            <th scope="col">Department</th>
+            <th scope="col">Status</th>
+            <th scope="col">Cases</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for a in items %}
+            <tr>
+                <td class="id">{{ a.analyst_id }}</td>
+                <td>{{ a.full_name }}</td>
+                <td>{{ a.email }}</td>
+                <td>{{ a.role|label }}</td>
+                <td>{{ a.department or '—' }}</td>
+                <td>{{ badge(a.status) }}</td>
+                <td class="nowrap"><a href="{{ url_for('cases', assigned_to=a.analyst_id) }}">Assigned cases</a></td>
+            </tr>
+        {% else %}
+            {{ empty_row(7, "No analysts added yet.") }}
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

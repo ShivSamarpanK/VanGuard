@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, level, options, empty_row, pager, amount with context %}
+{% block title %}Transactions{% endblock %}
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Transactions</h1>
+        <p>{% if q %}Search results for “{{ q }}”.{% else %}Newest first. Filter by status, suspicion level or time.{% endif %}</p>
+    </div>
+    <a class="button" href="{{ url_for('new_transaction') }}">Record transaction</a>
+</div>
+
+<form class="filters" method="get" action="{{ url_for('search_transactions') }}" role="search">
+    <div class="field wide">
+        <label for="q">Search</label>
+        <input id="q" name="q" type="search" maxlength="100" required value="{{ q or '' }}"
+               placeholder="Transaction ID, reference code or account number">
+    </div>
+    <div class="form-actions">
+        <button class="button" type="submit">Search</button>
+        {% if q %}<a class="button secondary" href="{{ url_for('transactions') }}">Clear</a>{% endif %}
+    </div>
+</form>
+
+{% if not q %}
+<form class="filters" method="get" action="{{ url_for('transactions') }}">
+    <div class="field">
+        <label for="status">Status</label>
+        <select id="status" name="status">{{ options(choices.transaction_status, filters.status, 'Any status') }}</select>
+    </div>
+    <div class="field">
+        <label for="level">Suspicion level</label>
+        <select id="level" name="level">{{ options(choices.level, filters.level, 'Any level') }}</select>
+    </div>
+    <div class="field">
+        <label for="from">From</label>
+        <input id="from" name="from" type="datetime-local" value="{{ filters['from']|dtinput }}">
+    </div>
+    <div class="field">
+        <label for="to">To</label>
+        <input id="to" name="to" type="datetime-local" value="{{ filters['to']|dtinput }}">
+    </div>
+    <div class="form-actions">
+        <button class="button secondary" type="submit">Apply filters</button>
+        <a class="button secondary" href="{{ url_for('transactions') }}">Reset</a>
+    </div>
+</form>
+{% endif %}
+
+<div class="table-wrap">
+    <table aria-label="Transactions">
+        <thead>
+        <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Time</th>
+            <th scope="col">Reference</th>
+            <th scope="col">Sender → receiver</th>
+            <th scope="col">Merchant</th>
+            <th scope="col" class="num">Amount</th>
+            <th scope="col">Type</th>
+            <th scope="col">Status</th>
+            <th scope="col">Level</th>
+            <th scope="col" class="num">Score</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for t in items %}
+            <tr>
+                <td class="id"><a href="{{ url_for('transaction_detail', transaction_id=t.transaction_id) }}">Transaction {{ t.transaction_id }}</a></td>
+                <td class="nowrap">{{ t.transaction_time|dt }}</td>
+                <td class="mono nowrap">{{ t.reference_code }}</td>
+                <td class="mono nowrap">{{ t.sender_account_number }} → {{ t.receiver_account_number }}</td>
+                <td>{{ t.merchant_name or '—' }}</td>
+                <td class="num">{{ amount(t.amount, t.currency_code) }}</td>
+                <td>{{ t.transaction_type|label }}</td>
+                <td>{{ badge(t.transaction_status) }}</td>
+                <td>{{ level(t.suspicion_level) }}</td>
+                <td class="num">{{ t.risk_score if t.risk_score is not none else '—' }}</td>
+            </tr>
+        {% else %}
+            {% if q %}
+                {{ empty_row(10, "No transactions match this search.") }}
+            {% elif page > 1 %}
+                {{ empty_row(10, "No more transactions on this page.") }}
+            {% elif filters.status or filters.level or filters['from'] or filters['to'] %}
+                {{ empty_row(10, "No transactions match these filters.") }}
+            {% else %}
+                {{ empty_row(10, "No transactions recorded yet.") }}
+            {% endif %}
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{{ pager(page, page_size, items|length) }}
+{% endblock %}
