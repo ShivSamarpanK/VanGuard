@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import psycopg
+from flask import template_rendered
 from psycopg.rows import dict_row
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -83,17 +84,41 @@ class VanGuardFlow(unittest.TestCase):
     app = None
     client = None
     ids = {}
+    rendered = []
 
     @classmethod
     def setUpClass(cls):
         cls.app = create_app(TestConfig())
         cls.client = cls.app.test_client()
+        # Pages are HTML; the tests inspect the data each template was given.
+        template_rendered.connect(cls._record, cls.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        template_rendered.disconnect(cls._record, cls.app)
+
+    @classmethod
+    def _record(cls, sender, template, context, **extra):
+        cls.rendered.append(context)
 
     # ------------------------------------------------------------ helpers
+    def fetch(self, method, path, **kwargs):
+        """Send a request; attach the rendered template context as response.context."""
+        VanGuardFlow.rendered.clear()
+        response = getattr(self.client, method)(path, **kwargs)
+        response.context = self.rendered[-1] if self.rendered else None
+        return response
+
     def get(self, path, status=200):
-        response = self.client.get(path)
-        self.assertEqual(response.status_code, status, response.get_json())
-        return response.get_json()
+        response = self.fetch("get", path)
+        self.assertEqual(response.status_code, status, response.get_data(as_text=True)[:500])
+        self.assertEqual(response.mimetype, "text/html")
+        return response.context
+
+    def get_html(self, path, status=200):
+        response = self.fetch("get", path)
+        self.assertEqual(response.status_code, status, path)
+        return response.get_data(as_text=True)
 
     def token(self):
         # Fetched once per session; fetching it with a GET before every POST
@@ -105,8 +130,8 @@ class VanGuardFlow(unittest.TestCase):
     def post(self, path, data, status=303):
         data = dict(data)
         data.setdefault("csrf_token", self.token())
-        response = self.client.post(path, data={k: v for k, v in data.items() if v is not None})
-        self.assertEqual(response.status_code, status, response.get_json())
+        response = self.fetch("post", path, data={k: v for k, v in data.items() if v is not None})
+        self.assertEqual(response.status_code, status, response.get_data(as_text=True)[:500])
         return response
 
     def location(self, response):
@@ -139,18 +164,41 @@ class VanGuardFlow(unittest.TestCase):
         for path in ("/transactions", "/alerts", "/cases", "/customers", "/accounts", "/merchants"):
             self.assertEqual(self.get(path)["items"], [], path)
 
-    def test_02_not_found_and_method_errors_are_json(self):
+    def test_01b_empty_state_pages_say_so(self):
+        expected = {
+            "/": ["No transactions recorded yet.", "No alerts raised yet.", "No transactions have been assessed yet."],
+            "/transactions": ["No transactions recorded yet."],
+            "/alerts": ["No alerts raised yet."],
+            "/cases": ["No investigation cases opened yet."],
+            "/customers": ["No customers added yet."],
+            "/accounts": ["Add a customer first"],
+            "/merchants": ["No merchants added yet."],
+            "/analysts": ["No analysts added yet."],
+            "/transactions/new": ["A transaction needs two accounts"],
+        }
+        for path, sentences in expected.items():
+            html = self.get_html(path)
+            for sentence in sentences:
+                self.assertIn(sentence, html, path)
+        # The six dashboard counters are the real zeros, not placeholders.
+        self.assertEqual(re.findall(r'class="stat-value">(\d+)<', self.get_html("/")), ["0"] * 6)
+
+    def test_02_not_found_and_method_errors_render_error_page(self):
         for path in ("/transactions/1", "/alerts/1", "/cases/1", "/no-such-page"):
             body = self.get(path, status=404)
-            self.assertIn("error", body)
-        self.assertIn("error", self.get("/transactions/new", status=405))
+            self.assertIn("not found", body["error"].lower())
+            self.assertEqual(body["status"], 404)
+        self.assertEqual(self.get("/alerts/1/status", status=405)["status"], 405)
+        html = self.get_html("/cases/1", status=404)
+        self.assertIn("Case not found", html)
+        self.assertNotIn("Traceback", html)
 
     def test_03_csrf_is_enforced(self):
-        response = self.client.post("/customers", data={"full_name": "No Token"})
+        response = self.fetch("post", "/customers", data={"full_name": "No Token"})
         self.assertEqual(response.status_code, 400)
-        self.assertIn("CSRF", response.get_json()["error"])
+        self.assertIn("CSRF", response.context["error"])
         self.token()
-        response = self.client.post("/customers", data={"full_name": "Bad Token", "csrf_token": "wrong"})
+        response = self.fetch("post", "/customers", data={"full_name": "Bad Token", "csrf_token": "wrong"})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.get("/customers")["items"], [])
 
@@ -166,7 +214,7 @@ class VanGuardFlow(unittest.TestCase):
               "reference_code": "R", "transaction_time": "yesterday"}, "transaction_time must be an ISO 8601"),
         ]
         for data, message in cases:
-            body = self.post("/transactions/new", data, status=400).get_json()
+            body = self.post("/transactions/new", data, status=400).context
             self.assertIn(message, body["error"])
         self.assertIn("page", self.get("/transactions?page=abc", status=400)["error"])
         self.assertIn("page", self.get("/transactions?page=0", status=400)["error"])
@@ -178,13 +226,14 @@ class VanGuardFlow(unittest.TestCase):
         r = self.post("/customers", {"full_name": "Test Customer A", "email": "a@test.invalid", "phone": "+91 1"})
         self.assertEqual(self.location(r), "/customers")
         self.post("/customers", {"full_name": "Test Customer B"})
+        # Check the flash now: a failed POST re-renders the page, which shows (and consumes) pending messages.
+        self.assertIn("Customer", " ".join(m["text"] for m in self.get("/customers")["messages"]))
         self.assertIn("already exists", self.post("/customers", {"full_name": "Dup", "email": "a@test.invalid"},
-                                                  status=409).get_json()["error"])
-        self.assertIn("full_name is required", self.post("/customers", {"full_name": " "}, status=400).get_json()["error"])
+                                                  status=409).context["error"])
+        self.assertIn("full_name is required", self.post("/customers", {"full_name": " "}, status=400).context["error"])
         self.assertIn("Email must look like", self.post("/customers", {"full_name": "X", "email": "nope"},
-                                                        status=400).get_json()["error"])
+                                                        status=400).context["error"])
         customers = self.get("/customers")
-        self.assertIn("Customer", " ".join(m["text"] for m in customers["messages"]))
         customer_id = next(c["customer_id"] for c in customers["items"] if c["email"] == "a@test.invalid")
 
         accounts = {}
@@ -195,30 +244,30 @@ class VanGuardFlow(unittest.TestCase):
         for row in self.get(f"/accounts?customer_id={customer_id}")["items"]:
             accounts[int(row["account_number"][-2:])] = row["account_id"]
         self.assertEqual(len(accounts), 20)
-        self.assertEqual(self.get(f"/accounts?customer_id={customer_id}")["items"][0]["balance"], "1000.00")
+        self.assertEqual(self.get(f"/accounts?customer_id={customer_id}")["items"][0]["balance"], Decimal("1000.00"))
         VanGuardFlow.ids["accounts"] = accounts
 
         self.assertIn("Opening balance", self.post("/accounts", {
             "customer_id": customer_id, "account_number": "NEG", "account_type": "SAVINGS",
-            "opening_balance": "-1"}, status=400).get_json()["error"])
+            "opening_balance": "-1"}, status=400).context["error"])
         self.assertIn("already exists", self.post("/accounts", {
             "customer_id": customer_id, "account_number": "TEST-ACC-01", "account_type": "SAVINGS"},
-            status=409).get_json()["error"])
+            status=409).context["error"])
         self.assertIn("not found", self.post("/accounts", {
             "customer_id": 999999, "account_number": "ORPHAN", "account_type": "SAVINGS"},
-            status=404).get_json()["error"])
+            status=404).context["error"])
         self.assertIn("Invalid account type", self.post("/accounts", {
             "customer_id": customer_id, "account_number": "BADTYPE", "account_type": "LOAN"},
-            status=400).get_json()["error"])
+            status=400).context["error"])
 
         for name, email in (("Analyst One", "one@test.invalid"), ("Analyst Two", "two@test.invalid"),
                             ("Analyst Three", "three@test.invalid")):
             r = self.post("/analysts", {"full_name": name, "email": email, "department": "AML"})
-            self.assertEqual(self.location(r), "/")
+            self.assertEqual(self.location(r), "/analysts")
         self.assertIn("Invalid analyst role", self.post("/analysts", {
-            "full_name": "X", "email": "x@test.invalid", "role": "ADMIN"}, status=400).get_json()["error"])
+            "full_name": "X", "email": "x@test.invalid", "role": "ADMIN"}, status=400).context["error"])
         self.assertIn("already exists", self.post("/analysts", {
-            "full_name": "X", "email": "one@test.invalid"}, status=409).get_json()["error"])
+            "full_name": "X", "email": "one@test.invalid"}, status=409).context["error"])
         analysts = {a["email"]: a["analyst_id"] for a in admin_sql("SELECT analyst_id, email FROM analyst")}
         VanGuardFlow.ids["a1"] = analysts["one@test.invalid"]
         VanGuardFlow.ids["a2"] = analysts["two@test.invalid"]
@@ -250,7 +299,7 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIn("was created", texts)
         t = detail["transaction"]
         self.assertEqual((t["suspicion_level"], t["risk_score"], t["primary_pattern"]),
-                         ("HIGH", "60.00", "CIRCULAR_TRANSACTION"))
+                         ("HIGH", Decimal("60.00"), "CIRCULAR_TRANSACTION"))
         self.assertIsNotNone(t["alert_id"])
         self.assertEqual(sorted(s["signal_type"] for s in detail["signals"]), ["CIRCULAR_TRANSACTION", "RAPID_MOVEMENT"])
         VanGuardFlow.ids["alert"] = t["alert_id"]
@@ -268,21 +317,21 @@ class VanGuardFlow(unittest.TestCase):
         self.assertEqual(self.tx_id(r), self.ids["high_tx"])
         self.assertIn("already recorded", " ".join(m["text"] for m in self.get(self.location(r))["messages"]))
         self.assertEqual(self.get("/")["summary"]["total_transactions"], before)
-        body = self.submit(self.acc(3), self.acc(1), "101", 30, "H-7", expect=409).get_json()
+        body = self.submit(self.acc(3), self.acc(1), "101", 30, "H-7", expect=409).context
         self.assertIn("already used by a different transaction", body["error"])
 
     def test_08_undecided_types_are_blocked(self):
         before = self.get("/")["summary"]["total_transactions"]
         for tx_type in ("DEPOSIT", "WITHDRAWAL", "OTHER"):
-            body = self.submit(self.acc(5), self.acc(6), "10", 0, f"B-{tx_type}", tx_type=tx_type, expect=400).get_json()
+            body = self.submit(self.acc(5), self.acc(6), "10", 0, f"B-{tx_type}", tx_type=tx_type, expect=400).context
             self.assertIn("not supported", body["error"])
         self.assertEqual(self.get("/")["summary"]["total_transactions"], before)
 
     def test_09_database_validation_errors(self):
-        self.assertIn("greater than zero", self.submit(self.acc(5), self.acc(6), "0", 0, "V-1", expect=400).get_json()["error"])
-        self.assertIn("2 decimal", self.submit(self.acc(5), self.acc(6), "1.005", 0, "V-2", expect=400).get_json()["error"])
-        self.assertIn("different accounts", self.submit(self.acc(5), self.acc(5), "1", 0, "V-3", expect=400).get_json()["error"])
-        self.assertIn("not found", self.submit(999999, self.acc(5), "1", 0, "V-4", expect=404).get_json()["error"])
+        self.assertIn("greater than zero", self.submit(self.acc(5), self.acc(6), "0", 0, "V-1", expect=400).context["error"])
+        self.assertIn("2 decimal", self.submit(self.acc(5), self.acc(6), "1.005", 0, "V-2", expect=400).context["error"])
+        self.assertIn("different accounts", self.submit(self.acc(5), self.acc(5), "1", 0, "V-3", expect=400).context["error"])
+        self.assertIn("not found", self.submit(999999, self.acc(5), "1", 0, "V-4", expect=404).context["error"])
         r = self.submit(self.acc(5), self.acc(6), "50", 0, "P-1", status="PENDING")
         detail = self.get(self.location(r))
         self.assertIn("not assessed", " ".join(m["text"] for m in detail["messages"]))
@@ -294,7 +343,7 @@ class VanGuardFlow(unittest.TestCase):
         self.submit(a(8), a(9), "100", 60, "C-2")
         r = self.submit(a(9), a(7), "100", 120, "C-3")
         t = self.get(self.location(r))["transaction"]
-        self.assertEqual((t["suspicion_level"], t["risk_score"], t["alert_id"]), ("LOW", "35.00", None))
+        self.assertEqual((t["suspicion_level"], t["risk_score"], t["alert_id"]), ("LOW", Decimal("35.00"), None))
         self.assertEqual(len(self.get("/alerts")["items"]), 1)
 
     # ------------------------------------------------------------ 11 alert history before case
@@ -314,18 +363,18 @@ class VanGuardFlow(unittest.TestCase):
         self.assertEqual(len(page["history"]), 1)
 
         self.assertIn("cannot change", self.post(f"/alerts/{alert}/status", {"new_status": "OPEN"},
-                                                 status=409).get_json()["error"])
+                                                 status=409).context["error"])
         self.assertIn("Invalid alert status", self.post(f"/alerts/{alert}/status", {"new_status": "DONE"},
-                                                        status=400).get_json()["error"])
+                                                        status=400).context["error"])
         self.assertIn("not found", self.post("/alerts/999999/status", {"new_status": "CLOSED"},
-                                             status=404).get_json()["error"])
+                                             status=404).context["error"])
         self.assertEqual(len(self.get(f"/alerts/{alert}")["history"]), 1)
 
     # ------------------------------------------------------------ 12 cases
     def test_12_investigation_case_workflow(self):
         alert, a1, a2, a3 = self.ids["alert"], self.ids["a1"], self.ids["a2"], self.ids["a3"]
         self.assertIn("not active", self.post(f"/alerts/{alert}/case", {"analyst_id": a3, "priority": "HIGH"},
-                                              status=409).get_json()["error"])
+                                              status=409).context["error"])
         r = self.post(f"/alerts/{alert}/case", {"analyst_id": a1, "priority": "HIGH", "summary": "Review cycle"})
         case_path = self.location(r)
         self.assertRegex(case_path, r"^/cases/\d+$")
@@ -341,15 +390,15 @@ class VanGuardFlow(unittest.TestCase):
         self.assertNotIn(a3, [a["analyst_id"] for a in page["analysts"]])
 
         self.assertIn("not active", self.post(f"{case_path}/assign", {"analyst_id": a3, "performed_by": a1},
-                                              status=409).get_json()["error"])
+                                              status=409).context["error"])
         self.post(f"{case_path}/assign", {"analyst_id": a2, "performed_by": a1})
         self.post(f"{case_path}/assign", {"analyst_id": a2, "performed_by": a1})
         self.assertIn("already assigned", " ".join(m["text"] for m in self.get(case_path)["messages"]))
         self.post(f"{case_path}/actions", {"analyst_id": a2, "action_type": "NOTE_ADDED", "remarks": "Checked accounts"})
         self.assertIn("cannot be added directly", self.post(f"{case_path}/actions", {
-            "analyst_id": a2, "action_type": "CASE_CLOSED", "remarks": "x"}, status=400).get_json()["error"])
+            "analyst_id": a2, "action_type": "CASE_CLOSED", "remarks": "x"}, status=400).context["error"])
         self.assertIn("remarks is required", self.post(f"{case_path}/actions", {
-            "analyst_id": a2, "action_type": "NOTE_ADDED"}, status=400).get_json()["error"])
+            "analyst_id": a2, "action_type": "NOTE_ADDED"}, status=400).context["error"])
 
         self.post(f"/alerts/{alert}/status", {"new_status": "ESCALATED", "analyst_id": a2, "remarks": "Escalate"})
         self.post(f"{case_path}/status", {"new_status": "IN_PROGRESS", "analyst_id": a2})
@@ -361,7 +410,7 @@ class VanGuardFlow(unittest.TestCase):
                          ["CASE_OPENED", "OTHER", "NOTE_ADDED", "ALERT_ESCALATED", "STATUS_CHANGED", "CASE_CLOSED"])
         self.assertEqual(page["case"]["alert_status"], "ESCALATED")   # closing the case leaves the alert alone
         self.assertIn("cannot change", self.post(f"{case_path}/status", {"new_status": "IN_PROGRESS", "analyst_id": a2},
-                                                 status=409).get_json()["error"])
+                                                 status=409).context["error"])
         self.assertEqual(len(self.get(f"/cases?status=CLOSED&assigned_to={a2}")["items"]), 1)
 
     # ------------------------------------------------------------ 13 reassessment
@@ -390,7 +439,7 @@ class VanGuardFlow(unittest.TestCase):
         admin_sql("GRANT EXECUTE ON FUNCTION test_fail() TO vanguard_owner")
         admin_sql("CREATE TRIGGER zz_fail BEFORE INSERT ON evidence FOR EACH ROW EXECUTE FUNCTION test_fail()")
         try:
-            body = self.submit(a(13), a(11), "100", 30, "X-7", expect=500).get_json()
+            body = self.submit(a(13), a(11), "100", 30, "X-7", expect=500).context
             self.assertEqual(body["error"], "A database error occurred. Please try again.")
         finally:
             admin_sql("DROP TRIGGER zz_fail ON evidence")
@@ -411,12 +460,13 @@ class VanGuardFlow(unittest.TestCase):
         r = self.submit(a(19), a(17), "100", 30, "K-7")
         detail = self.get(self.location(r))
         t = detail["transaction"]
-        self.assertEqual((t["suspicion_level"], t["risk_score"]), ("CRITICAL", "80.00"))
+        self.assertEqual((t["suspicion_level"], t["risk_score"]), ("CRITICAL", Decimal("80.00")))
         self.assertEqual(sorted(s["signal_type"] for s in detail["signals"]),
                          ["CIRCULAR_TRANSACTION", "RAPID_MOVEMENT", "UNUSUAL_RELATIONSHIPS"])
         alert = self.get(f"/alerts/{t['alert_id']}")["alert"]
         self.assertEqual((alert["severity"], alert["alert_status"]), ("CRITICAL", "OPEN"))
         self.assertEqual(len(self.get("/alerts?severity=CRITICAL")["items"]), 1)
+        VanGuardFlow.ids["critical_alert"] = t["alert_id"]
 
     # ------------------------------------------------------------ 15 lists
     def test_15_list_filters_search_and_paging(self):
@@ -448,6 +498,83 @@ class VanGuardFlow(unittest.TestCase):
         now = {row["account_id"]: row["balance"] for row in admin_sql("SELECT account_id, balance FROM account")}
         self.assertEqual(now, self.ids["balances"])
         self.assertTrue(all(b == Decimal("1000.00") for b in now.values()))
+
+
+    # ------------------------------------------------------------ 17+ frontend
+    def test_17_pages_forms_and_links_map_to_routes(self):
+        # Open a case on the CRITICAL alert so a case page with its three forms exists.
+        r = self.post(f"/alerts/{self.ids['critical_alert']}/case", {"analyst_id": self.ids["a1"], "priority": "CRITICAL"})
+        open_case = self.location(r)
+        caseless = [a["alert_id"] for a in self.get("/alerts")["items"] if a["case_id"] is None]
+        self.assertTrue(caseless)       # the X-7 alert from test_14 has no case
+        pages = ["/", "/transactions", "/transactions/new", f"/transactions/{self.ids['high_tx']}",
+                 "/transactions/search?q=H-7", "/alerts", f"/alerts/{self.ids['alert']}",
+                 f"/alerts/{self.ids['critical_alert']}", f"/alerts/{caseless[0]}", "/alerts/search?q=circular", "/cases",
+                 f"/cases/{self.ids['case']}", open_case, "/customers", "/accounts", "/merchants", "/analysts",
+                 "/transactions?page=2"]
+        adapter = self.app.url_map.bind("localhost")
+        posted_endpoints = set()
+        for path in pages:
+            html = self.get_html(path)
+            if path != "/transactions/new":
+                self.assertIn('<table', html, path)
+            for attrs, body in re.findall(r"<form([^>]*)>(.*?)</form>", html, re.S):
+                method = re.search(r'method="(\w+)"', attrs).group(1)
+                action = re.search(r'action="([^"]+)"', attrs).group(1)
+                endpoint, _ = adapter.match(action, method=method.upper())
+                if method == "post":
+                    posted_endpoints.add(endpoint)
+                    self.assertIn(f'name="csrf_token" value="{self.ids["csrf"]}"', body, f"{path} {action}")
+            for href in re.findall(r'href="(/[^"]*)"', html):
+                if not href.startswith("/static/"):
+                    adapter.match(href.split("?")[0], method="GET")      # raises if the link is broken
+        self.assertEqual(posted_endpoints, {
+            "submit_transaction", "update_alert_status", "create_case", "assign_analyst", "add_case_action",
+            "update_case_status", "create_customer", "create_account", "create_analyst", "create_merchant"})
+
+        # Closed case: no state-changing forms. Open case: all three.
+        self.assertNotIn('method="post"', self.get_html(f"/cases/{self.ids['case']}"))
+        self.assertEqual(self.get_html(open_case).count('method="post"'), 3)
+        # Transaction form: only the supported types, a one-time reference, real accounts.
+        form = self.get("/transactions/new")
+        self.assertEqual(len(form["accounts"]), 20)
+        self.assertRegex(form["reference_code"], r"^[0-9a-f]{16}$")
+        self.assertNotEqual(form["reference_code"], self.get("/transactions/new")["reference_code"])
+        html = self.get_html("/transactions/new")
+        self.assertNotIn('value="DEPOSIT"', html)
+        self.assertIn('value="TRANSFER"', html)
+
+    def test_18_failed_form_is_shown_again_with_input(self):
+        r = self.post("/customers", {"full_name": "Kept Name", "email": "not-an-email"}, status=400)
+        html = r.get_data(as_text=True)
+        self.assertIn("Not saved:", html)
+        self.assertIn("Email must look like", html)
+        self.assertIn('value="Kept Name"', html)
+        self.assertIn('<details class="add-form" open>', html)
+        self.assertEqual(r.context["failed_form"], "create_customer")
+
+        alert = self.ids["alert"]
+        r = self.post(f"/alerts/{alert}/status", {"new_status": "OPEN", "remarks": "keep me"}, status=409)
+        html = r.get_data(as_text=True)
+        self.assertIn("Not saved:", html)
+        self.assertIn("keep me", html)
+        self.assertEqual(r.context["alert"]["alert_id"], alert)
+
+        # A record that does not exist still gets a plain 404 page, not a form.
+        r = self.post("/cases/999999/actions", {"analyst_id": self.ids["a1"], "action_type": "NOTE_ADDED",
+                                                "remarks": "x"}, status=404)
+        self.assertIn("not found", r.context["error"])
+        self.assertNotIn("failed_form", r.context)
+
+    def test_19_static_assets(self):
+        css = self.client.get("/static/css/style.css")
+        js = self.client.get("/static/js/main.js")
+        self.assertEqual((css.status_code, js.status_code), (200, 200))
+        source = js.get_data(as_text=True)
+        for forbidden in ("fetch(", "XMLHttpRequest", "WebSocket", "localStorage"):
+            self.assertNotIn(forbidden, source)
+        css.close()
+        js.close()
 
 
 class RuntimeRoleAndCode(unittest.TestCase):
@@ -497,6 +624,14 @@ class RuntimeRoleAndCode(unittest.TestCase):
             if sql_word.search(line) and '"""' not in line and "session." not in line:
                 self.assertRegex(line, r'f"SELECT \* FROM public\.\{name\}|SELECT \* FROM public\.fn_name|CALL public',
                                  f"Unexpected SQL in db.py: {line.strip()}")
+
+    def test_templates_load_nothing_external_and_hold_no_data(self):
+        for path in (ROOT / "templates").glob("*.html"):
+            source = path.read_text(encoding="utf-8")
+            with self.subTest(template=path.name):
+                self.assertNotRegex(source, r"https?://", "external resource")
+                self.assertNotRegex(source, r"<script(?![^>]*main\.js)", "inline or extra script")
+                self.assertNotIn("fetch(", source)
 
     def test_config_refuses_admin_roles(self):
         old = os.environ.get("VANGUARD_DB_USER")
