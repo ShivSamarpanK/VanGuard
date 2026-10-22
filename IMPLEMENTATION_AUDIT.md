@@ -433,3 +433,39 @@ Identity `ShivSamarpanK` (user-configured). Subjects are 3-5 words; bodies are e
 - **Changes:** None to code or database. Audit entry only.
 - **Frontend:** NOT started. The prompt itself says Phase 4 needs separate explicit approval, and none has been given.
 - **Status:** PASS (re-verification). Phase 4 BLOCKED on owner approval.
+
+## P4-T1 — Frontend implementation (2026-10-22)
+
+- **Objective:** Build the complete frontend per `FRONTEND_HANDOFF.md` and master plan Sections 10/15.
+- **Approval:** Owner, 2026-10-22: "build the entire frontend". Open items 2–4 (analyst-authored evidence, reassessment button, editing/deactivating analysts) were explicitly left out because each needs an unapproved routine.
+- **Previous state:** GET routes returned JSON; no templates/static files.
+- **Decisions taken under the approval (owner may revise):**
+  - `GET /transactions/new` form page (already listed in Section 10). Pick-lists call `fn_get_accounts` / `fn_get_merchants`, fetching every row in pages of 500 (the read functions' maximum). A fresh `secrets.token_hex(8)` reference code per rendered form.
+  - **New `GET /analysts`** list page (calls the already granted `fn_get_analysts(FALSE)`) holding the "Add analyst" form; `POST /analysts` now redirects there instead of `/`.
+  - `GET /cases` also calls `fn_get_analysts(FALSE)` for the "Assigned to" filter; `GET /accounts` also calls `fn_get_customers` for its customer pick-list.
+  - A POST rejected with 400/404/409 re-renders the page that holds the form (same status code, error banner `role="alert"`, user input kept). If the target record itself does not exist, a plain 404 page is shown. 500/503 and HTTP errors render `error.html` without details.
+  - Case page hides all three forms when CLOSED (as the handoff says), although `sp_add_investigation_action` would still accept notes on closed cases.
+  - Status selects offer only the transitions in the routine matrix (UI convenience; the DB still enforces it).
+  - Removed the now-unused JSON provider from `app.py`.
+- **Files:** `app.py` (page builders + render, error re-render, filters), new `templates/` (base, _macros, error, dashboard, transactions, transaction_form, transaction_detail, alerts, alert_detail, cases, case_detail, customers, accounts, merchants, analysts), `static/css/style.css`, `static/js/main.js`.
+- **Database objects affected:** none. No routine, grant, table or view changed. Allowlist still equals the 30 grants.
+- **Design:** system font, neutral greys, one accent (#23518c) for links/primary buttons. Tinted badges are used only for MEDIUM/HIGH/CRITICAL/ESCALATED, and the text always names the level. Tables have bordered rows, uppercase headers, right-aligned tabular numbers, and horizontal scroll inside their own container. No frameworks, CDNs, icons, gradients or charts beyond the plain distribution bar computed from `fn_get_risk_distribution`.
+- **JS (optional):** confirm before choosing CLOSED, disable the submit button while posting (re-enabled on back navigation). It makes no network calls, and the app works without it.
+- **Status:** PASS (see P4-T2, P4-T3).
+
+## P4-T2 — Tests (2026-10-22)
+
+- `tests/test_integration.py` now captures each response's template context (`flask.template_rendered`) instead of JSON, so all 22 original data assertions keep their strength. Changes: Decimal comparisons for scores/balances (previously JSON strings); `/transactions/new` GET now renders the form, so the 405 check moved to `GET /alerts/1/status`; analyst redirect is `/analysts`; the flash check in test_05 moved before the failing POSTs (a re-rendered form page now shows and consumes pending flashes, which is the intended UI behaviour).
+- New tests: `test_01b` (empty-state sentences on every page; the 6 dashboard counters are the real zeros), `test_17` (17 pages: every POST form maps to a real POST endpoint, all 10 POST endpoints reachable from the UI, each with the session CSRF token, every internal link resolves to a GET route, closed case has 0 forms, open case 3, transaction form offers only TRANSFER/PAYMENT with a unique reference), `test_18` (failed forms re-render with input kept; unknown record → 404 page), `test_19` (static assets served; JS has no fetch/XHR/WebSocket/localStorage), `test_templates_load_nothing_external_and_hold_no_data`.
+- **Result:** `python -m unittest discover -s tests` → **27/27 OK** (disposable DB, dropped).
+- **Bugs found and fixed while testing:** test_05 cascade (flash consumed by re-render) fixed in the test; `test_17` initially assumed every page has a table (the form page has none) and lacked a case-less alert page; both fixed in the test.
+- **Status:** PASS.
+
+## P4-T3 — Visual check (2026-10-22)
+
+- Method: scratchpad script (outside the repo). It creates a disposable `vanguard_test_visual_*` database, starts the real app against it as `vanguard_app`, and adds fictional fixtures **through the HTTP routes**. Headless Chrome then screenshots the empty states and all 13 screens at 1280px, plus 5 screens at a true 360px (Chrome's minimum window width is wider than 360px, so the 360px shots used a 360px iframe). The database is dropped afterwards; 0 `vanguard_test_%` databases remain.
+- **Defects found and fixed:** (1) on the alert page the evidence table sat beside the action sidebar and was clipped, so the evidence and history tables now span the full width below the summary and action row; (2) the `.panel + .panel` margin pushed the second summary panel down inside grids, so it is now scoped to `aside`; (3) the case page left a large gap beside its three stacked forms, so its action history stays in the left column; (4) a favicon 404, fixed with an empty data icon.
+- At 360px: forms stack in one column, the nav scrolls on its own, tables scroll inside their containers, and the page itself has no horizontal overflow.
+- **Not verified:** manual keyboard-only, JS-disabled and screen-reader runs; browsers other than Chrome.
+- **Live DB after all work:** every business table 0 rows, `risk_rule` 4; `test_runtime_role.sql` 45/45 PASS.
+- **Status:** PASS.

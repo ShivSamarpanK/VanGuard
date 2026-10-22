@@ -1,6 +1,6 @@
 # VanGuard — Frontend Handoff (specification only)
 
-**Status: NOT BUILT. Waiting for owner approval** (Section 20.3.6). No HTML, CSS, JS or Jinja exists yet. This document tells the future frontend developer exactly what to build on top of the finished, tested backend (`app.py`, 22/22 integration tests).
+**Status: BUILT (Prompt 4, 2026-10-22, owner approval: "build the entire frontend").** This was the specification; the implementation follows it, with the deviations recorded in `IMPLEMENTATION_AUDIT.md` entry P4-T1 (notably: `GET /analysts` list page holds the "Add analyst" form; failed POSTs re-render the page holding the form). Kept below as the reference spec.
 
 ## 1. How the frontend plugs in
 

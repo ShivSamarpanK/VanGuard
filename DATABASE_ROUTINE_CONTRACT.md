@@ -1,10 +1,10 @@
 # VanGuard — Database Routine Contract
 
-**Status: IMPLEMENTED and VERIFIED (Prompt 2; master data and Flask callers added in Prompt 3, 2026-10-21).** All routines below exist in the `VanGuard` database: 41 in total, 30 granted to `vanguard_app`. Verification:
+**Status: IMPLEMENTED and VERIFIED (Prompt 2; master data and Flask callers added in Prompt 3, 2026-10-21; frontend callers added in Prompt 4, 2026-10-22). No routine, signature or grant changed in Prompt 4.** All routines below exist in the `VanGuard` database: 41 in total, 30 granted to `vanguard_app`. Verification:
 - `database/test_engine_disposable.sql`: 163/163 PASS in a disposable DB.
 - Concurrency races: PASS.
 - `database/test_runtime_role.sql`: 45/45 PASS, logged in as `vanguard_app` on `VanGuard`.
-- `tests/test_integration.py` (Flask test client against a disposable DB, as `vanguard_app`): 22/22 PASS.
+- `tests/test_integration.py` (Flask test client against a disposable DB, as `vanguard_app`): 27/27 PASS (22 in Prompt 3 + 5 frontend tests in Prompt 4).
 
 **Flask caller:** `db.py` holds the fixed allowlist `ROUTINES`, which must equal the granted set; a test enforces this. `app.py` maps each route to the routines shown in the Route column.
 
@@ -55,7 +55,7 @@ Paging: `p_limit` NULL → 50, allowed 1–500. `p_offset` NULL → 0, must be �
 | `fn_get_investigation_cases(p_status TEXT, p_priority TEXT, p_assigned_to BIGINT, p_limit INTEGER, p_offset INTEGER)` | **CaseRow** | newest opened first | `GET /cases` |
 | `fn_get_case_details(p_case_id BIGINT)` | case_id, case_status, priority, case_summary, opened_at, closed_at, updated_at, alert_id, alert_title, alert_type, alert_severity, alert_status, transaction_id, reference_code, amount, currency_code, transaction_time, risk_score, suspicion_level, assigned_to, assigned_analyst_name, assigned_analyst_status. 0 or 1 row. | — | `GET /cases/<id>` |
 | `fn_get_case_action_history(p_case_id BIGINT)` | action_id, action_type, remarks, previous_status, new_status, action_time, performed_by, performed_by_name | action_time, action_id | `GET /cases/<id>` |
-| `fn_get_analysts(p_active_only BOOLEAN DEFAULT TRUE)` | analyst_id, full_name, email, role, department, status | full_name | `GET /cases/<id>` |
+| `fn_get_analysts(p_active_only BOOLEAN DEFAULT TRUE)` | analyst_id, full_name, email, role, department, status | full_name | `GET /alerts/<id>`, `GET /cases/<id>` (TRUE: form pick-lists); `GET /cases` (FALSE: filter list); `GET /analysts` (FALSE: list page, Prompt 4) |
 
 - **TxRow** = transaction_id, reference_code, transaction_type, transaction_status, amount, currency_code, transaction_time, sender_account_id, sender_account_number, receiver_account_id, receiver_account_number, merchant_id, merchant_name, assessment_id, risk_score, suspicion_level, primary_pattern, assessment_version, assessed_at. The assessment columns are NULL when the transaction is unassessed.
 - **AlertRow** = alert_id, alert_type, severity, alert_status, title, alert_created_at, resolved_at, alert_updated_at, transaction_id, amount, currency_code, transaction_time, sender_account_id, receiver_account_id, assessment_id, risk_score, suspicion_level, case_id, case_status.
@@ -65,9 +65,9 @@ Paging: `p_limit` NULL → 50, allowed 1–500. `p_offset` NULL → 0, must be �
 
 | Function | Returns | Order | Route |
 |---|---|---|---|
-| `fn_get_customers(p_limit INTEGER, p_offset INTEGER)` | customer_id, full_name, email, phone, status, created_at, account_count | full_name | `GET /customers` |
-| `fn_get_accounts(p_customer_id BIGINT, p_limit INTEGER, p_offset INTEGER)` (NULL customer = all) | account_id, account_number, account_type, currency_code, balance, status, created_at, customer_id, customer_name | account_number | `GET /accounts` |
-| `fn_get_merchants(p_limit INTEGER, p_offset INTEGER)` | merchant_id, merchant_name, merchant_category, status, created_at | merchant_name | `GET /merchants` |
+| `fn_get_customers(p_limit INTEGER, p_offset INTEGER)` | customer_id, full_name, email, phone, status, created_at, account_count | full_name | `GET /customers`; `GET /accounts` (all rows, pick-list) |
+| `fn_get_accounts(p_customer_id BIGINT, p_limit INTEGER, p_offset INTEGER)` (NULL customer = all) | account_id, account_number, account_type, currency_code, balance, status, created_at, customer_id, customer_name | account_number | `GET /accounts`; `GET /transactions/new` (all rows, pick-list) |
+| `fn_get_merchants(p_limit INTEGER, p_offset INTEGER)` | merchant_id, merchant_name, merchant_category, status, created_at | merchant_name | `GET /merchants`; `GET /transactions/new` (all rows, pick-list) |
 
 `fn_get_risk_rules()` (optional in Section 9) is **not implemented**. Rule management is not approved (Section 20.3.7).
 
@@ -88,7 +88,7 @@ Paging: `p_limit` NULL → 50, allowed 1–500. `p_offset` NULL → 0, must be �
 |---|---|---|---|---|
 | `sp_create_customer` | p_full_name TEXT (required, ≤ 150), p_email TEXT (optional, name@domain, ≤ 254, unique), p_phone TEXT (optional, ≤ 20) | p_customer_id BIGINT | Duplicate email → 23505 | `POST /customers` → 303 `/customers` |
 | `sp_create_account` | p_customer_id BIGINT, p_account_number TEXT (≤ 34, unique), p_account_type TEXT (SAVINGS/CURRENT/BUSINESS/OTHER), p_currency_code TEXT (NULL→INR, 3 chars), p_opening_balance NUMERIC (NULL→0, ≥ 0, ≤ 2 decimals) | p_account_id BIGINT | The opening balance is set once at creation; **no routine ever changes it afterwards**. Unknown customer → P0002. | `POST /accounts` → 303 `/accounts?customer_id=` |
-| `sp_create_analyst` | p_full_name TEXT, p_email TEXT (required, unique), p_role TEXT (NULL→AML_ANALYST), p_department TEXT | p_analyst_id BIGINT | Application record only; no passwords | `POST /analysts` → 303 `/` |
+| `sp_create_analyst` | p_full_name TEXT, p_email TEXT (required, unique), p_role TEXT (NULL→AML_ANALYST), p_department TEXT | p_analyst_id BIGINT | Application record only; no passwords | `POST /analysts` → 303 `/analysts` |
 | `sp_create_merchant` | p_merchant_name TEXT (≤ 150), p_merchant_category TEXT (≤ 80) | p_merchant_id BIGINT | — | `POST /merchants` → 303 `/merchants` |
 
 There is no routine to update or deactivate master data (not approved).
