@@ -420,3 +420,16 @@ Identity `ShivSamarpanK` (user-configured). Subjects are 3-5 words; bodies are e
 - VanGuard holds 0 business rows.
 
 **Next action for any agent:** frontend work requires explicit owner approval of FRONTEND_HANDOFF.md. Re-run the three verification commands in PROJECT_STATUS.md first. Never push without separate approval.
+
+## P4-T0 — Prompt 4 start: re-verification, frontend gate held (2026-10-22)
+
+- **Objective:** Owner re-issued the complete master prompt. Confirm Phases 1–3 still hold before any further work.
+- **Previous state:** P1–P3 PASS (commit c575958). Frontend not started.
+- **Spec note:** The prompt names `RDBMS_MASTER_PLAN_UPDATED.md`. No file with that name exists in the repo or under the owner's Samarpan folder. `RDBMS_MASTER_PLAN.md` (commit 2a70d7f) remains the spec in use.
+- **Verification (actual results):**
+  - `python -m unittest discover -s tests`: **22/22 OK**.
+  - `test_runtime_role.sql` as `vanguard_app`: **45/45 PASS**.
+  - Row counts in VanGuard: every business table 0; `risk_rule` = 4 (approved configuration).
+- **Changes:** None to code or database. Audit entry only.
+- **Frontend:** NOT started. The prompt itself says Phase 4 needs separate explicit approval, and none has been given.
+- **Status:** PASS (re-verification). Phase 4 BLOCKED on owner approval.
