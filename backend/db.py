@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Allowlist: routine name -> (kind, number of IN parameters, number of OUT parameters)
-# Source of truth: DATABASE_ROUTINE_CONTRACT.md.
+# Source of truth: docs/database/DATABASE_ROUTINE_CONTRACT.md.
 # ---------------------------------------------------------------------------
 FUNCTION = "function"
 PROCEDURE = "procedure"

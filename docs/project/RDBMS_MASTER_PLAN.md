@@ -660,9 +660,10 @@ The MVP is complete when this end-to-end flow works and is demonstrated:
 
 ```text
 VanGuard/
-├── app.py
-├── db.py
-├── config.py
+├── backend/
+│   ├── app.py
+│   ├── db.py
+│   └── config.py
 ├── requirements.txt
 ├── .env                 # local only; never commit
 ├── .gitignore
@@ -680,21 +681,22 @@ VanGuard/
 │   ├── transaction_service.py
 │   ├── risk_service.py
 │   └── investigation_service.py
-├── templates/
-│   ├── base.html
-│   ├── dashboard.html
-│   ├── transactions.html
-│   ├── transaction_form.html
-│   ├── transaction_detail.html
-│   ├── alerts.html
-│   ├── alert_detail.html
-│   ├── cases.html
-│   └── case_detail.html
-└── static/
-    ├── css/
-    │   └── style.css
-    └── js/
-        └── main.js
+├── frontend/
+│   ├── templates/
+│   │   ├── base.html
+│   │   ├── dashboard.html
+│   │   ├── transactions.html
+│   │   ├── transaction_form.html
+│   │   ├── transaction_detail.html
+│   │   ├── alerts.html
+│   │   ├── alert_detail.html
+│   │   ├── cases.html
+│   │   └── case_detail.html
+│   └── static/
+│       ├── css/
+│       │   └── style.css
+│       └── js/
+│           └── main.js
 ```
 
 Keep the project smaller if splitting files makes it harder for a beginner to follow. The key requirement is separation of concerns, not a large number of files.
@@ -811,7 +813,7 @@ These are conceptual roles. Full authentication and role-based authorization are
 
 Before writing code:
 
-1. Read this entire `MASTER_PLAN.md`.
+1. Read this entire `RDBMS_MASTER_PLAN.md`.
 2. Inspect the existing repository and actual PostgreSQL database.
 3. Report what already exists versus what is missing.
 4. Do not recreate or overwrite working objects blindly.

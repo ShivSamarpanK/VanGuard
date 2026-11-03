@@ -10,7 +10,7 @@
 --   PUBLIC read functions (fn_get_*, fn_search_*): SECURITY DEFINER with a
 --     fixed search_path; the only way Flask may read business data.
 --
--- Error codes raised by VanGuard routines (see DATABASE_ROUTINE_CONTRACT.md):
+-- Error codes raised by VanGuard routines (see docs/database/DATABASE_ROUTINE_CONTRACT.md):
 --   22023 invalid input value        P0002 referenced row not found
 --   55000 invalid state/transition   0A000 transaction type not supported
 --   23505 reference_code reused with a different payload

@@ -1,10 +1,10 @@
 # VanGuard — Frontend Handoff (specification only)
 
-**Status: BUILT (Prompt 4, 2026-10-22, owner approval: "build the entire frontend").** This was the specification; the implementation follows it, with the deviations recorded in `IMPLEMENTATION_AUDIT.md` entry P4-T1 (notably: `GET /analysts` list page holds the "Add analyst" form; failed POSTs re-render the page holding the form). Kept below as the reference spec.
+**Status: BUILT (Prompt 4, 2026-10-22, owner approval: "build the entire frontend").** This was the specification; the implementation follows it, with the deviations recorded in [IMPLEMENTATION_AUDIT.md](IMPLEMENTATION_AUDIT.md) entry P4-T1 (notably: `GET /analysts` list page holds the "Add analyst" form; failed POSTs re-render the page holding the form). Kept below as the reference spec.
 
 ## 1. How the frontend plugs in
 
-- The routes already exist. Each GET route currently returns JSON. The frontend phase replaces `page({...})` in `app.py` with `render_template("<page>.html", **data)` using **the same keys** that the JSON returns today (listed below). Routes, routine calls and POST handlers stay as they are.
+- The routes already exist. Each GET route currently returns JSON. The frontend phase replaces `page({...})` in `backend/app.py` with `render_template("<page>.html", **data)` using **the same keys** that the JSON returns today (listed below). Routes, routine calls and POST handlers stay as they are.
 - POST handlers already do Post/Redirect/Get (303) and set flash messages. On error they return `{"error": ...}` with 400/404/409/500. In the frontend phase, a failed form POST should re-render the form page with the error text and the user's input kept.
 - Every form must include `<input type="hidden" name="csrf_token" value="{{ csrf_token }}">`, or the POST is rejected with 400.
 - **No business data may come from anywhere except the routes below.** No hard-coded numbers, sample rows or placeholder metrics. An empty database shows real empty states.
@@ -82,7 +82,7 @@ The same rules are enforced by the database (409 otherwise), so the UI list is o
 - **Accessibility:**
   - Real `<label for>`, a visible focus outline, colour contrast ≥ 4.5:1, `<th scope>`, and descriptive link text ("Alert 12", not "click here").
   - Buttons are `<button type="submit">`. Every state-changing action is a POST form (never a GET link).
-- **JavaScript:** optional and minimal (`static/js/main.js`), e.g. a confirm dialog before closing a case. The app must work fully with JS disabled.
+- **JavaScript:** optional and minimal (`frontend/static/js/main.js`), e.g. a confirm dialog before closing a case. The app must work fully with JS disabled.
 - **Avoid:** gradients, animations and transitions, glassmorphism, oversized hero areas, decorative cards, icon-heavy chrome, fake charts, CSS/JS frameworks, emoji, and any metric not returned by a route.
 
 ## 6. Acceptance for the future frontend phase

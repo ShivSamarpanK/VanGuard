@@ -100,7 +100,7 @@ ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON ROUTINES FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE vanguard_owner REVOKE EXECUTE ON ROUTINES FROM PUBLIC;
 
 -- ---------------------------------------------------------------------
--- 6. The approved application interface (DATABASE_ROUTINE_CONTRACT.md)
+-- 6. The approved application interface (docs/database/DATABASE_ROUTINE_CONTRACT.md)
 -- ---------------------------------------------------------------------
 -- Read functions
 GRANT EXECUTE ON FUNCTION public.fn_get_dashboard_summary()                                                   TO vanguard_app;

@@ -26,7 +26,7 @@ _Last updated: 2026-10-22. Master Prompt 4 (frontend) complete and verified. Not
 | P3-T3b | Master-data routines (approved) applied to VanGuard | PASS | runtime-role 45/45; V10 inventory diff 0 |
 | P3-T4 | No-demo policy | PASS | live read-only smoke: zeros/empty; 0 business rows |
 | P3-T5 | Integration tests (Flask test client, disposable DB) | PASS | **22/22** |
-| P3-T6 | Frontend handoff document | DONE (doc only) | `FRONTEND_HANDOFF.md` |
+| P3-T6 | Frontend handoff document | DONE (doc only) | [FRONTEND_HANDOFF.md](../development/FRONTEND_HANDOFF.md) |
 | P3-T7 | Audit, status, contract, README | DONE | this file, audit, contract, README |
 | P4-T0 | Re-verification at Prompt 4 start | PASS | audit P4-T0 |
 | P4-T1 | Frontend: 13 templates, style.css, main.js; GET routes render HTML; failed POSTs re-render with input | PASS | audit P4-T1 |
@@ -54,4 +54,4 @@ _Last updated: 2026-10-22. Master Prompt 4 (frontend) complete and verified. Not
 7. No authentication: the analyst ID is supplied in forms (prototype limitation).
 
 ## Next safe step
-Owner runs `python app.py`, clicks through the app, and decides open items 2–6. Push to GitHub only with explicit approval. Before any change, re-run `python -m unittest discover -s tests -v`, `test_queries.sql` (admin) and `test_runtime_role.sql` (as vanguard_app).
+Owner runs `python -m backend.app`, clicks through the app, and decides open items 2–6. Push to GitHub only with explicit approval. Before any change, re-run `python -m unittest discover -s tests -v`, `test_queries.sql` (admin) and `test_runtime_role.sql` (as vanguard_app).

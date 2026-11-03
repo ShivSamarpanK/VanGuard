@@ -4,7 +4,7 @@
 -- Safe to run against the application database: it contains only SELECT
 -- statements against the catalogs and COUNT(*) on business tables.
 -- Every "diff" query must return ZERO rows for PASS.
--- Expected values are transcribed from RDBMS_MASTER_PLAN.md Section 5/6/7
+-- Expected values are transcribed from docs/project/RDBMS_MASTER_PLAN.md Section 5/6/7
 -- plus the approved ALERT_STATUS_HISTORY design (Section 20.3.5).
 --
 -- Run: psql -d vanguard -v ON_ERROR_STOP=1 -f database/test_queries.sql

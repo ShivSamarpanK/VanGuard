@@ -2,7 +2,7 @@
 -- VanGuard — AML Transaction Investigation System
 -- database/schema.sql : tables, constraints and indexes ONLY
 --
--- Source of truth: RDBMS_MASTER_PLAN.md Sections 5, 6, 7 and 20.
+-- Source of truth: docs/project/RDBMS_MASTER_PLAN.md Sections 5, 6, 7 and 20.
 -- Approved application tables: 12 original core tables + ALERT_STATUS_HISTORY.
 --
 -- Rules for this file (Section 8, schema-only phase):

@@ -6,9 +6,9 @@
 - `database/test_runtime_role.sql`: 45/45 PASS, logged in as `vanguard_app` on `VanGuard`.
 - `tests/test_integration.py` (Flask test client against a disposable DB, as `vanguard_app`): 27/27 PASS (22 in Prompt 3 + 5 frontend tests in Prompt 4).
 
-**Flask caller:** `db.py` holds the fixed allowlist `ROUTINES`, which must equal the granted set; a test enforces this. `app.py` maps each route to the routines shown in the Route column.
+**Flask caller:** `backend/db.py` holds the fixed allowlist `ROUTINES`, which must equal the granted set; a test enforces this. `backend/app.py` maps each route to the routines shown in the Route column.
 
-Sources: `RDBMS_MASTER_PLAN.md` Sections 9, 10, 11 and 20, plus owner decisions in `IMPLEMENTATION_AUDIT.md` entry **P2-T0**.
+Sources: [RDBMS_MASTER_PLAN.md](../project/RDBMS_MASTER_PLAN.md) Sections 9, 10, 11 and 20, plus owner decisions in [IMPLEMENTATION_AUDIT.md](../development/IMPLEMENTATION_AUDIT.md) entry **P2-T0**.
 
 ## 1. How Flask (Prompt 3) must call the database
 

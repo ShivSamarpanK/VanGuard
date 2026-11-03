@@ -21,12 +21,15 @@ import os
 import secrets
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from flask import Flask, abort, flash, get_flashed_messages, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
-import db
-from config import Config
+from . import db
+from .config import Config
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 PAGE_SIZE = 25          # rows per list page
 RECENT_LIMIT = 10       # rows in the dashboard "recent" lists
@@ -202,7 +205,11 @@ def format_json(value):
 def create_app(config=None):
     config = config or Config()
 
-    app = Flask(__name__)
+    app = Flask(
+        __name__,
+        template_folder=str(PROJECT_ROOT / "frontend" / "templates"),
+        static_folder=str(PROJECT_ROOT / "frontend" / "static"),
+    )
     app.config.update(
         SECRET_KEY=config.SECRET_KEY,
         SESSION_COOKIE_HTTPONLY=config.SESSION_COOKIE_HTTPONLY,

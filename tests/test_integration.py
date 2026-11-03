@@ -30,9 +30,9 @@ from psycopg.rows import dict_row
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import config as config_module  # noqa: E402
-import db  # noqa: E402
-from app import create_app  # noqa: E402
+import backend.config as config_module  # noqa: E402
+import backend.db as db  # noqa: E402
+from backend.app import create_app  # noqa: E402
 
 INSTALL_ORDER = ["schema", "views", "functions", "procedures", "master_data", "permissions", "rule_config"]
 TEST_DB = f"vanguard_test_flask_{secrets.token_hex(4)}"
@@ -614,11 +614,11 @@ class RuntimeRoleAndCode(unittest.TestCase):
 
     def test_flask_code_contains_no_business_sql(self):
         sql_word = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|FROM|INTO|JOIN|TRUNCATE|DROP|ALTER)\b")
-        for name in ("app.py", "config.py"):
+        for name in ("backend/app.py", "backend/config.py"):
             source = (ROOT / name).read_text(encoding="utf-8")
             self.assertIsNone(sql_word.search(source), f"SQL keyword found in {name}")
         # db.py may only build "SELECT * FROM public.<routine>(...)" and "CALL public.<routine>(...)".
-        source = (ROOT / "db.py").read_text(encoding="utf-8")
+        source = (ROOT / "backend/db.py").read_text(encoding="utf-8")
         code_lines = [line for line in source.splitlines() if not line.strip().startswith("#")]
         for line in code_lines:
             if sql_word.search(line) and '"""' not in line and "session." not in line:
@@ -626,7 +626,7 @@ class RuntimeRoleAndCode(unittest.TestCase):
                                  f"Unexpected SQL in db.py: {line.strip()}")
 
     def test_templates_load_nothing_external_and_hold_no_data(self):
-        for path in (ROOT / "templates").glob("*.html"):
+        for path in (ROOT / "frontend" / "templates").glob("*.html"):
             source = path.read_text(encoding="utf-8")
             with self.subTest(template=path.name):
                 self.assertNotRegex(source, r"https?://", "external resource")
