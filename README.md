@@ -1,96 +1,155 @@
 # VanGuard
 
-VanGuard is an academic, database-driven AML transaction investigation system. PostgreSQL stores transactions, evaluates four suspicious-pattern rules, scores risk from 0 to 100, creates HIGH/CRITICAL alerts with evidence, and lets analysts manage investigation cases.
+### AML Transaction Monitoring and Investigation System
 
-> A pattern match is an indicator for review, not proof of money laundering. This is not a production banking or compliance system.
+VanGuard is a database-driven Anti-Money Laundering (AML) monitoring system that identifies potentially suspicious financial transactions using rule-based detection and automated risk assessment.
 
-## Features
+The system processes transactions, detects suspicious patterns, calculates risk scores, generates alerts and provides an interface for analysts to investigate suspicious activities.
 
-- Rule-based detection for circular transfers, rapid movement, amount anomalies, and unusual relationships.
-- Deterministic NORMAL through CRITICAL risk scoring.
-- Alert evidence, status history, cases, analyst assignment, and investigation actions.
-- Flask-rendered pages with CSRF protection and empty-state handling.
-- Routine-only application database access enforced by PostgreSQL permissions.
-- Disposable-database integration and SQL verification tests.
+## 1. Key Features
 
-## Technology stack
+* **Transaction Management:** Record, monitor and review financial transactions.
+* **AML Detection:** Identifies circular transactions, rapid fund movement, unusual transaction amounts and unusual new counterparties.
+* **Risk Assessment:** Calculates risk scores from 0–100 and classifies transactions as NORMAL, LOW, MEDIUM, HIGH or CRITICAL.
+* **Automated Alerts:** Generates alerts for transactions meeting configured risk thresholds.
+* **Investigation Management:** Supports case creation, analyst assignment, investigation notes and status tracking.
+* **Live Simulation:** Automatically generates synthetic transactions at random intervals of 60–90 seconds for demonstration.
 
-Python 3.12, Flask 3.1, Psycopg 3, PostgreSQL 18, PL/pgSQL, Jinja, CSS, minimal vanilla JavaScript, and `python-dotenv`.
+## 2. Technology Stack
 
-## Architecture
+| Component            | Technology                    |
+| -------------------- | ----------------------------- |
+| Frontend             | HTML, CSS, JavaScript, Jinja2 |
+| Backend              | Python, Flask                 |
+| Database             | PostgreSQL 18                 |
+| Database Programming | SQL, PL/pgSQL                 |
+| Connectivity         | Psycopg 3                     |
+| Configuration        | python-dotenv                 |
+| Version Control      | Git, GitHub                   |
+
+## 3. Architecture
 
 ```text
-Browser -> frontend assets -> Flask (backend/app.py)
-        -> backend/db.py -> approved PostgreSQL routines -> database tables
+Browser (HTML/CSS/JavaScript)
+             |
+             v
+        Flask Backend
+             |
+          Psycopg
+             |
+             v
+       PostgreSQL
+             |
+        PL/pgSQL
+             |
+      Transaction Processing
+             |
+        AML Detection
+             |
+       Risk Assessment
+             |
+        Alert Generation
+             |
+     Analyst Investigation
 ```
 
-Flask performs input-shape validation and rendering. Business rules, scoring, state transitions, and persistence are implemented in PostgreSQL routines. The runtime role can execute approved routines but cannot access application tables directly.
+Business operations are executed through approved PostgreSQL functions and procedures.
 
-## Folder structure
+## 4. Project Structure
 
 ```text
-backend/       Flask application, configuration, and database gateway
-frontend/      Jinja templates, CSS, and browser JavaScript
-database/      PostgreSQL schema, routines, permissions, and SQL tests
-tests/         Python integration tests
-docs/          Detailed project, database, development, and setup documentation
-README.md      Main project entry point
+VanGuard/
+├── backend/
+│   ├── app.py
+│   ├── config.py
+│   ├── db.py
+│   └── services/
+├── frontend/
+│   ├── templates/
+│   └── static/
+├── database/
+│   ├── schema.sql
+│   ├── functions.sql
+│   ├── procedures.sql
+│   ├── views.sql
+│   ├── rule_config.sql
+│   └── seed/
+├── tests/
+├── docs/
+├── .env.example
+├── requirements.txt
+└── README.md
 ```
 
-## Installation
+## 5. Installation and Setup
 
-Requirements: PostgreSQL 18 and Python 3.12.
+**Prerequisites:** Python 3.12, PostgreSQL 18 and Git.
 
-1. Create the case-sensitive database:
+### Clone the repository
 
-   ```sh
-   createdb -U postgres VanGuard
-   ```
+```bash
+git clone YOUR_GITHUB_REPOSITORY_URL
+cd VanGuard
+```
 
-2. Install the SQL files in this order:
+### Create virtual environment
 
-   ```sh
-   for f in schema views functions procedures master_data permissions rule_config; do
-     psql -U postgres -d VanGuard -v ON_ERROR_STOP=1 -f database/$f.sql
-   done
-   ```
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+```
 
-3. Set a password for `vanguard_app` and install Python dependencies:
+### Install dependencies
 
-   ```sh
-   psql -U postgres -d VanGuard -c "\password vanguard_app"
-   pip install -r requirements.txt
-   ```
+```bash
+pip install -r requirements.txt
+```
 
-4. Copy `.env.example` to `.env` and set `VANGUARD_DB_PASSWORD` and `VANGUARD_SECRET_KEY`.
+### Create PostgreSQL database
 
-Detailed setup instructions are in [INSTALLATION.md](docs/setup/INSTALLATION.md).
+```bash
+createdb -U postgres VanGuard
+```
 
-## Running the application
+Execute the SQL scripts in the required dependency order:
 
-From the repository root:
+1. `schema.sql`
+2. `views.sql`
+3. `functions.sql`
+4. `procedures.sql`
+5. `master_data.sql`
+6. `permissions.sql`
+7. `rule_config.sql`
 
-```sh
+### Configure environment
+
+Create a `.env` file in the project root .
+
+Configure the PostgreSQL connection details and Flask secret key.
+
+## 6. Running the Application
+
+From the project root:
+
+```bash
 python -m backend.app
 ```
 
-Open <http://127.0.0.1:5000/>. The database starts empty; create customers, accounts, analysts, and optional merchants before recording transactions.
+Open:
 
-See [RUNNING_THE_PROJECT.md](docs/setup/RUNNING_THE_PROJECT.md) for the workflow and verification commands.
-
-## Documentation
-
-- [RDBMS master plan](docs/project/RDBMS_MASTER_PLAN.md)
-- [Project status](docs/project/PROJECT_STATUS.md)
-- [Database routine contract](docs/database/DATABASE_ROUTINE_CONTRACT.md)
-- [Implementation audit](docs/development/IMPLEMENTATION_AUDIT.md)
-- [Frontend handoff](docs/development/FRONTEND_HANDOFF.md)
-- [Documentation notes](docs/project/README_NOTES.md)
-
-## Tests
-
-```sh
-python -m unittest discover -s tests -v
+```text
+http://127.0.0.1:5000/
 ```
 
-SQL verification scripts are in `database/`. Tests that write data use disposable `vanguard_test_*` databases and never use the application database for fixtures.
+The background transaction simulator starts automatically with the application and generates synthetic transactions every 60–90 seconds.
+
+Completed transactions are processed through the PostgreSQL AML pipeline, where risk assessments and alerts are generated according to configured rules.
+
+**Note:** Ensure the database contains the required demonstration customers and accounts before running the simulator. Execute seed scripts only against an appropriate demonstration database.
+
+## 7. Scope
+
+VanGuard is an academic prototype that uses synthetic financial data and predefined AML detection rules. Its risk assessments identify potentially suspicious behaviour requiring investigation; they do not establish that financial crime has occurred.
+
+---
+**VanGuard – Rule-Based AML Transaction Monitoring and Investigation System**
