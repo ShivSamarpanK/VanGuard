@@ -9,11 +9,12 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from flask import Flask, abort, flash, get_flashed_messages, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, get_flashed_messages, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from . import db
 from .config import Config
+from .services.transaction_simulator import TransactionSimulator, status_dict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -189,6 +190,13 @@ def create_app(config=None):
                                  money=format_money, label=format_label, pretty_json=format_json)
     app.jinja_env.globals.update(choices=CHOICES, alert_next=ALERT_NEXT, case_next=CASE_NEXT)
     conninfo = config.conninfo()
+    simulator = TransactionSimulator(
+        conninfo,
+        mode=os.environ.get("VANGUARD_SIMULATOR_MODE", "MIXED"),
+        min_interval=int(os.environ.get("VANGUARD_SIMULATOR_MIN_SECONDS", "60")),
+        max_interval=int(os.environ.get("VANGUARD_SIMULATOR_MAX_SECONDS", "90")),
+    )
+    app.extensions["transaction_simulator"] = simulator
 
     def database():
 
@@ -402,6 +410,15 @@ def create_app(config=None):
     def dashboard():
         return show(dashboard_page())
 
+    @app.get("/simulation-status")
+    def simulation_status():
+        return status_dict(simulator.status)
+
+    @app.get("/simulation-status.js")
+    def simulation_status_script():
+        payload = json.dumps(status_dict(simulator.status), separators=(",", ":"))
+        return Response(f"window.updateSimulationStatus({payload});", mimetype="application/javascript")
+
 
     @app.get("/transactions")
     def transactions():
@@ -595,4 +612,11 @@ def create_app(config=None):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    create_app().run(debug=os.environ.get("VANGUARD_DEBUG", "0") == "1")
+    debug = os.environ.get("VANGUARD_DEBUG", "0") == "1"
+    application = create_app()
+    if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        application.extensions["transaction_simulator"].start()
+    try:
+        application.run(debug=debug)
+    finally:
+        application.extensions["transaction_simulator"].stop()

@@ -53,6 +53,15 @@ h3 { font-size: 0.95rem; }
 
 p { margin: 0 0 0.75rem; }
 
+.simulation-status {
+    margin-bottom: 1rem;
+    color: var(--green-text);
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+}
+.simulation-status.inactive { color: var(--text-muted); }
+
 .muted { color: var(--text-muted); }
 .mono { font-family: var(--mono); font-size: 0.9em; }
 .nowrap { white-space: nowrap; }
