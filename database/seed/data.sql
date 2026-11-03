@@ -11,13 +11,12 @@
 --   TRANSACTION 15
 --
 -- The script REPLACES the existing business/demo data. It leaves RISK_RULE
--- (the detection configuration) untouched. The data is written to the
--- database with ordinary INSERT statements, so deleting this file later does
--- not remove any rows from the database.
+-- (the detection configuration) untouched. Completed transactions are created
+-- through sp_process_transaction so the normal AML assessment pipeline runs.
 --
 -- Run with:
 --   psql -U postgres -h localhost -d VanGuard -v ON_ERROR_STOP=1 ^
---        -f database/seed/01_sample_data.sql
+--        -f database/seed/data.sql
 -- ============================================================================
 
 BEGIN;
@@ -110,31 +109,58 @@ VALUES
 -- ----------------------------------------------------------------------------
 -- TRANSACTION (15 rows)
 --
--- The source file does not specify transaction_time or reference_code, so
--- timestamps are staggered by 10 minutes (oldest first) to keep the demo
--- realistic, and each row gets a readable reference code.
+-- sp_process_transaction generates the IDs and assesses COMPLETED rows.
+-- Calls are ordered oldest-first so rule history is available when each row
+-- is assessed. Transaction 509 is deliberately 3x the sender's earlier
+-- average, producing the amount-anomaly scenario as well as multiple signals.
 -- ----------------------------------------------------------------------------
-INSERT INTO public."TRANSACTION"
-    (transaction_id, sender_account_id, receiver_account_id, merchant_id,
-     amount, currency_code, transaction_type, transaction_time, status,
-     reference_code)
-OVERRIDING SYSTEM VALUE
-VALUES
-    (501, 201, 202, NULL,  1500.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '140 minutes', 'COMPLETED', 'VG-TXN-501'),
-    (502, 202, 203, NULL,  5000.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '130 minutes', 'COMPLETED', 'VG-TXN-502'),
-    (503, 203, 201, NULL,  4500.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '120 minutes', 'COMPLETED', 'VG-TXN-503'),
-    (504, 201, 202, NULL,  4000.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '110 minutes', 'COMPLETED', 'VG-TXN-504'),
-    (505, 204, 201, NULL,  1000.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '100 minutes', 'COMPLETED', 'VG-TXN-505'),
-    (506, 204, 202, NULL,  1200.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '90 minutes',  'COMPLETED', 'VG-TXN-506'),
-    (507, 204, 203, NULL,  1500.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '80 minutes',  'COMPLETED', 'VG-TXN-507'),
-    (508, 204, 205, NULL,  1800.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '70 minutes',  'COMPLETED', 'VG-TXN-508'),
-    (509, 204, 206, NULL,  2000.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '60 minutes',  'COMPLETED', 'VG-TXN-509'),
-    (510, 205, 201, NULL, 25000.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '50 minutes',  'COMPLETED', 'VG-TXN-510'),
-    (511, 206, 207, NULL,   750.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '40 minutes',  'COMPLETED', 'VG-TXN-511'),
-    (512, 207, 208, NULL,  2200.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '30 minutes',  'COMPLETED', 'VG-TXN-512'),
-    (513, 208, 209, NULL,  3500.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP - INTERVAL '20 minutes',  'PENDING',   'VG-TXN-513'),
-    (514, 209, 210, NULL,   500.00, 'INR', 'PAYMENT',  CURRENT_TIMESTAMP - INTERVAL '10 minutes',  'COMPLETED', 'VG-TXN-514'),
-    (515, 210, 201, NULL,   950.00, 'INR', 'TRANSFER', CURRENT_TIMESTAMP,                             'FAILED',    'VG-TXN-515');
+ALTER TABLE public."TRANSACTION" ALTER COLUMN transaction_id RESTART WITH 501;
+
+CALL public.sp_process_transaction(201, 202, NULL,  1500.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '140 minutes', 'COMPLETED', 'VG-TXN-501',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(202, 203, NULL,  5000.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '130 minutes', 'COMPLETED', 'VG-TXN-502',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(203, 201, NULL,  4500.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '120 minutes', 'COMPLETED', 'VG-TXN-503',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(201, 202, NULL,  4000.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '110 minutes', 'COMPLETED', 'VG-TXN-504',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(204, 201, NULL,  1000.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '100 minutes', 'COMPLETED', 'VG-TXN-505',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(204, 202, NULL,  1200.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '90 minutes', 'COMPLETED', 'VG-TXN-506',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(204, 203, NULL,  1500.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '80 minutes', 'COMPLETED', 'VG-TXN-507',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(204, 205, NULL,  1800.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '70 minutes', 'COMPLETED', 'VG-TXN-508',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(204, 206, NULL,  5000.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '60 minutes', 'COMPLETED', 'VG-TXN-509',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(205, 201, NULL, 25000.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '50 minutes', 'COMPLETED', 'VG-TXN-510',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(206, 207, NULL,   750.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '40 minutes', 'COMPLETED', 'VG-TXN-511',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(207, 208, NULL,  2200.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '30 minutes', 'COMPLETED', 'VG-TXN-512',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(208, 209, NULL,  3500.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP - INTERVAL '20 minutes', 'PENDING', 'VG-TXN-513',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(209, 210, NULL,   500.00, 'INR', 'PAYMENT',
+    CURRENT_TIMESTAMP - INTERVAL '10 minutes', 'COMPLETED', 'VG-TXN-514',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(210, 201, NULL,   950.00, 'INR', 'TRANSFER',
+    CURRENT_TIMESTAMP, 'FAILED', 'VG-TXN-515',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 
 -- ----------------------------------------------------------------------------
