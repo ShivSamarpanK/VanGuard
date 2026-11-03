@@ -1,31 +1,7 @@
--- ============================================================================
--- VanGuard demo data
--- Source: VanGuard_Data.docx
---
--- Loads the sample CUSTOMER, ACCOUNT, MERCHANT, ANALYST and TRANSACTION rows.
--- Row counts after this script:
---   CUSTOMER    10
---   ACCOUNT     10
---   MERCHANT     7
---   ANALYST      4
---   TRANSACTION 15
---
--- The script REPLACES the existing business/demo data. It leaves RISK_RULE
--- (the detection configuration) untouched. Completed transactions are created
--- through sp_process_transaction so the normal AML assessment pipeline runs.
---
--- Run with:
---   psql -U postgres -h localhost -d VanGuard -v ON_ERROR_STOP=1 ^
---        -f database/seed/data.sql
--- ============================================================================
-
 BEGIN;
 
 SET search_path = public;
 
--- Remove the previous demo data (and anything derived from it) so the entity
--- tables stay within the 15-row limit. RESTART IDENTITY makes a rerun start
--- from a clean sequence state; the sample IDs are then inserted explicitly.
 TRUNCATE TABLE
     public.alert_status_history,
     public.investigation_action,
@@ -41,10 +17,6 @@ TRUNCATE TABLE
     public.analyst
 RESTART IDENTITY CASCADE;
 
-
--- ----------------------------------------------------------------------------
--- CUSTOMER (10 rows)
--- ----------------------------------------------------------------------------
 INSERT INTO public.customer (customer_id, full_name, email, phone)
 OVERRIDING SYSTEM VALUE
 VALUES
@@ -59,10 +31,6 @@ VALUES
     (109, 'Aditya Verma',   'aditya.verma@gmail.com',   '9876543218'),
     (110, 'Divya Rao',      'divya.rao@gmail.com',      '9876543219');
 
-
--- ----------------------------------------------------------------------------
--- ACCOUNT (10 rows)
--- ----------------------------------------------------------------------------
 INSERT INTO public.account
     (account_id, customer_id, account_number, account_type, balance, currency_code)
 OVERRIDING SYSTEM VALUE
@@ -78,10 +46,6 @@ VALUES
     (209, 109, 'VG1009', 'BUSINESS', 300000.00, 'INR'),
     (210, 110, 'VG1010', 'SAVINGS',  110000.00, 'INR');
 
-
--- ----------------------------------------------------------------------------
--- MERCHANT (7 rows)
--- ----------------------------------------------------------------------------
 INSERT INTO public.merchant (merchant_id, merchant_name, merchant_category)
 OVERRIDING SYSTEM VALUE
 VALUES
@@ -93,27 +57,14 @@ VALUES
     (306, 'Swiggy',           'FOOD'),
     (307, 'Flipkart',         'E-COMMERCE');
 
-
--- ----------------------------------------------------------------------------
--- ANALYST (4 rows)
--- ----------------------------------------------------------------------------
 INSERT INTO public.analyst (analyst_id, full_name, email, role)
 OVERRIDING SYSTEM VALUE
 VALUES
     (401, 'Anil Mehta',  'anil.mehta@vanguard-demo.com',  'AML_ANALYST'),
     (402, 'Kavya Nair',  'kavya.nair@vanguard-demo.com',  'SENIOR_ANALYST'),
     (403, 'Rohit Kapoor', 'rohit.kapoor@vanguard-demo.com', 'AML_ANALYST'),
-    (404, 'Neha Menon',  'neha.menon@vanguard-demo.com',  'SENIOR_ANALYST');
+    (404, 'Neha Menon',  'neha.menon@vanguard-demo.com', 'SENIOR_ANALYST');
 
-
--- ----------------------------------------------------------------------------
--- TRANSACTION (15 rows)
---
--- sp_process_transaction generates the IDs and assesses COMPLETED rows.
--- Calls are ordered oldest-first so rule history is available when each row
--- is assessed. Transaction 509 is deliberately 3x the sender's earlier
--- average, producing the amount-anomaly scenario as well as multiple signals.
--- ----------------------------------------------------------------------------
 ALTER TABLE public."TRANSACTION" ALTER COLUMN transaction_id RESTART WITH 501;
 
 CALL public.sp_process_transaction(201, 202, NULL,  1500.00, 'INR', 'TRANSFER',
@@ -162,14 +113,57 @@ CALL public.sp_process_transaction(210, 201, NULL,   950.00, 'INR', 'TRANSFER',
     CURRENT_TIMESTAMP, 'FAILED', 'VG-TXN-515',
     NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
+CALL public.sp_process_transaction(201, 202, NULL, 1000.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:00:00+05:30', 'COMPLETED', 'VG-SC07-201',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(201, 202, NULL, 1100.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:05:00+05:30', 'COMPLETED', 'VG-SC07-202',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(201, 202, NULL, 1200.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:10:00+05:30', 'COMPLETED', 'VG-SC07-203',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(201, 202, NULL, 1300.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:15:00+05:30', 'COMPLETED', 'VG-SC07-204',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(202, 203, NULL,  700.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:20:00+05:30', 'COMPLETED', 'VG-SC07-205',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(203, 201, NULL,  800.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:25:00+05:30', 'COMPLETED', 'VG-SC07-206',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(201, 202, NULL, 1500.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 21:30:00+05:30', 'COMPLETED', 'VG-SC07-FINAL',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
--- ----------------------------------------------------------------------------
--- Keep future identity values above the explicitly inserted sample IDs.
--- ----------------------------------------------------------------------------
+CALL public.sp_process_transaction(207, 201, NULL,  100.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:00:00+05:30', 'COMPLETED', 'VG-SC08-201',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(207, 202, NULL,  200.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:05:00+05:30', 'COMPLETED', 'VG-SC08-202',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(207, 203, NULL,  300.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:10:00+05:30', 'COMPLETED', 'VG-SC08-203',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(207, 204, NULL,  400.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:15:00+05:30', 'COMPLETED', 'VG-SC08-204',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(207, 205, NULL,  500.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:20:00+05:30', 'COMPLETED', 'VG-SC08-205',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(206, 208, NULL,  600.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:25:00+05:30', 'COMPLETED', 'VG-SC08-206',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(208, 207, NULL,  700.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:30:00+05:30', 'COMPLETED', 'VG-SC08-207',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+CALL public.sp_process_transaction(207, 206, NULL, 10000.00, 'INR', 'TRANSFER',
+    TIMESTAMPTZ '2026-11-03 22:35:00+05:30', 'COMPLETED', 'VG-SC08-FINAL',
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+
 ALTER TABLE public.customer    ALTER COLUMN customer_id    RESTART WITH 111;
 ALTER TABLE public.account     ALTER COLUMN account_id     RESTART WITH 211;
 ALTER TABLE public.merchant    ALTER COLUMN merchant_id    RESTART WITH 308;
 ALTER TABLE public.analyst     ALTER COLUMN analyst_id     RESTART WITH 405;
-ALTER TABLE public."TRANSACTION" ALTER COLUMN transaction_id RESTART WITH 516;
+ALTER TABLE public."TRANSACTION" ALTER COLUMN transaction_id RESTART WITH 531;
 
 COMMIT;
