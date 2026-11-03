@@ -1,30 +1,10 @@
--- =====================================================================
--- VanGuard — database/procedures.sql : business write procedures
---
--- Requires schema.sql, views.sql and functions.sql. Run permissions.sql
--- afterwards.
---
--- Design rules (Sections 9.2, 11, 20.3):
---   * Every outcome is returned through OUT parameters; failures raise a
---     documented SQLSTATE (see header of functions.sql).
---   * No COMMIT/ROLLBACK inside procedures: the caller's single transaction
---     covers the whole business operation, so it succeeds or fails as one.
---   * Monitoring only: no procedure ever changes account.balance.
---   * Public procedures are SECURITY DEFINER with a fixed search_path.
---     sp_assess_transaction and sp_generate_aml_alert are INTERNAL
---     (SECURITY INVOKER, not granted to the app role).
--- =====================================================================
+
 
 BEGIN;
 
 SET search_path = public;
 
--- ---------------------------------------------------------------------
--- INTERNAL: sp_generate_aml_alert
--- Creates at most one system alert per assessment, only for HIGH/CRITICAL,
--- with evidence rows. If an alert already exists it is returned unchanged
--- (reassessment never modifies analyst-managed alerts).
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_generate_aml_alert(
     IN  p_transaction_id BIGINT,
     IN  p_assessment_id  BIGINT,
@@ -60,7 +40,7 @@ BEGIN
             p_assessment_id, v_assessment.transaction_id, p_transaction_id USING ERRCODE = '22023';
     END IF;
 
-    -- Duplicate policy: one system alert per assessment.
+
     SELECT al.alert_id INTO p_alert_id
     FROM public.aml_alert al
     WHERE al.assessment_id = p_assessment_id
@@ -71,7 +51,7 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Alert eligibility: HIGH and CRITICAL only (Section 20.3.4).
+
     IF v_assessment.suspicion_level NOT IN ('HIGH', 'CRITICAL') THEN
         RETURN;
     END IF;
@@ -97,7 +77,7 @@ BEGIN
 
     p_alert_created := TRUE;
 
-    -- Evidence 1: the assessed transaction itself.
+
     INSERT INTO public.evidence (alert_id, source_transaction_id, evidence_type, description, evidence_data)
     SELECT p_alert_id, t.transaction_id, 'TRANSACTION_RECORD',
            'Transaction that triggered the alert',
@@ -109,7 +89,7 @@ BEGIN
     FROM public."TRANSACTION" t
     WHERE t.transaction_id = p_transaction_id;
 
-    -- Evidence 2: one row per related transaction for each fired rule.
+
     FOR v_signal IN
         SELECT s.rule_id, s.signal_type, s.description
         FROM public.risk_signal s
@@ -127,7 +107,7 @@ BEGIN
                   END;
 
         IF COALESCE(array_length(array_remove(v_result.related_transaction_ids, p_transaction_id), 1), 0) = 0 THEN
-            -- Rule has no other related transactions (e.g. amount anomaly).
+
             INSERT INTO public.evidence (alert_id, source_transaction_id, evidence_type, description, evidence_data)
             VALUES (p_alert_id, p_transaction_id, v_type, v_signal.description,
                     jsonb_build_object('rule_id', v_signal.rule_id, 'rule_type', v_signal.signal_type,
@@ -145,13 +125,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- INTERNAL: sp_assess_transaction
--- Evaluates every enabled rule once, stores the current assessment and its
--- signals, then applies the alert policy. Reassessment keeps the same
--- assessment row, increments assessment_version and replaces the signals.
--- Locking the transaction row serialises concurrent assessments of it.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_assess_transaction(
     IN  p_transaction_id     BIGINT,
     OUT p_assessment_id      BIGINT,
@@ -185,7 +159,7 @@ BEGIN
         RAISE EXCEPTION 'Transaction ID is required' USING ERRCODE = '22023';
     END IF;
 
-    -- Lock the transaction: concurrent (re)assessments of it wait here.
+
     SELECT t.status INTO v_status
     FROM public."TRANSACTION" t
     WHERE t.transaction_id = p_transaction_id
@@ -199,7 +173,7 @@ BEGIN
             p_transaction_id, v_status USING ERRCODE = '55000';
     END IF;
 
-    -- 1. Evaluate each enabled rule once (one signal per rule).
+
     FOR v_rule IN
         SELECT r.rule_id, r.rule_type
         FROM public.risk_rule r
@@ -220,8 +194,7 @@ BEGIN
             v_summaries     := v_summaries || v_result.evidence_summary;
             v_total         := v_total + v_result.score_contribution;
 
-            -- Primary pattern: highest contribution; ties broken by the
-            -- fixed rule order of Section 1.
+
             v_rank := CASE v_rule.rule_type
                           WHEN 'CIRCULAR_TRANSACTION'  THEN 1
                           WHEN 'RAPID_MOVEMENT'        THEN 2
@@ -237,11 +210,11 @@ BEGIN
         END IF;
     END LOOP;
 
-    -- 2. Score and level (bands defined only in fn_classify_risk_level).
+
     p_risk_score      := LEAST(100, v_total);
     p_suspicion_level := public.fn_classify_risk_level(p_risk_score);
 
-    -- 3. Save the current assessment (insert first time, update in place after).
+
     SELECT a.assessment_id, a.suspicion_level
     INTO v_old
     FROM public.risk_assessment a
@@ -280,7 +253,7 @@ BEGIN
         RETURNING a.assessment_id, a.assessment_version
         INTO p_assessment_id, p_assessment_version;
 
-        -- Replace the current signals of this assessment.
+
         DELETE FROM public.risk_signal s WHERE s.assessment_id = p_assessment_id;
     END IF;
 
@@ -290,17 +263,12 @@ BEGIN
     FROM unnest(v_rule_ids, v_types, v_descriptions, v_contributions, v_summaries)
          AS x(rule_id, signal_type, description, contribution, summary);
 
-    -- 4. Alert policy (same transaction, so all of this is atomic).
+
     CALL public.sp_generate_aml_alert(p_transaction_id, p_assessment_id, p_alert_id, p_alert_created);
 END
 $$;
 
--- ---------------------------------------------------------------------
--- PUBLIC: sp_process_transaction
--- Validates and stores a monitored transaction, then assesses it when it
--- is COMPLETED. reference_code is the required idempotency key: replaying
--- the same submission returns the stored result instead of a duplicate.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_process_transaction(
     IN  p_sender_account_id   BIGINT,
     IN  p_receiver_account_id BIGINT,
@@ -332,7 +300,7 @@ BEGIN
     p_replayed := FALSE;
     p_alert_created := FALSE;
 
-    -- 1. Input validation -------------------------------------------------
+
     IF v_reference IS NULL OR v_reference = '' THEN
         RAISE EXCEPTION 'Reference code is required' USING ERRCODE = '22023';
     END IF;
@@ -364,7 +332,7 @@ BEGIN
        OR p_transaction_type NOT IN ('TRANSFER', 'PAYMENT', 'DEPOSIT', 'WITHDRAWAL', 'OTHER') THEN
         RAISE EXCEPTION 'Invalid transaction type: %', p_transaction_type USING ERRCODE = '22023';
     END IF;
-    -- Owner decision: only account-to-account types are processed.
+
     IF p_transaction_type NOT IN ('TRANSFER', 'PAYMENT') THEN
         RAISE EXCEPTION 'Transaction type % is not supported (only TRANSFER and PAYMENT)', p_transaction_type
             USING ERRCODE = '0A000';
@@ -381,7 +349,7 @@ BEGIN
         RAISE EXCEPTION 'Merchant % not found', p_merchant_id USING ERRCODE = 'P0002';
     END IF;
 
-    -- 2. Insert, or detect a replay of the same reference code -------------
+
     INSERT INTO public."TRANSACTION"
         (sender_account_id, receiver_account_id, merchant_id, amount, currency_code,
          transaction_type, transaction_time, status, reference_code)
@@ -409,7 +377,7 @@ BEGIN
                 v_reference, v_existing.transaction_id USING ERRCODE = '23505';
         END IF;
 
-        -- Same submission again: return the stored result, change nothing.
+
         p_transaction_id := v_existing.transaction_id;
         p_replayed := TRUE;
 
@@ -426,7 +394,7 @@ BEGIN
         RETURN;
     END IF;
 
-    -- 3. Assess COMPLETED transactions in the same database transaction ----
+
     IF v_status = 'COMPLETED' THEN
         CALL public.sp_assess_transaction(p_transaction_id, p_assessment_id, v_version,
                                           p_risk_score, p_suspicion_level, p_alert_id, p_alert_created);
@@ -434,12 +402,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- PUBLIC: sp_update_alert_status
--- Applies the approved transition matrix. A real change updates the alert
--- and appends ALERT_STATUS_HISTORY atomically (works before any case
--- exists). Same status = no-op: nothing written, outcome 'NO_CHANGE'.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_update_alert_status(
     IN  p_alert_id   BIGINT,
     IN  p_new_status TEXT,
@@ -482,13 +445,13 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Approved transition matrix (owner decision, 21 Oct 2026).
+
     v_allowed := CASE v_old
         WHEN 'OPEN'         THEN p_new_status IN ('UNDER_REVIEW', 'ESCALATED', 'CLOSED')
         WHEN 'UNDER_REVIEW' THEN p_new_status IN ('ESCALATED', 'RESOLVED', 'CLOSED')
         WHEN 'ESCALATED'    THEN p_new_status IN ('UNDER_REVIEW', 'RESOLVED', 'CLOSED')
         WHEN 'RESOLVED'     THEN p_new_status IN ('UNDER_REVIEW', 'CLOSED')
-        ELSE FALSE   -- CLOSED is final
+        ELSE FALSE
     END;
 
     IF NOT v_allowed THEN
@@ -509,7 +472,7 @@ BEGIN
     VALUES (p_alert_id, v_old, p_new_status, p_analyst_id, NULLIF(btrim(p_remarks), ''))
     RETURNING history_id INTO p_history_id;
 
-    -- If an investigation case exists, also record the change in its action log.
+
     SELECT c.case_id INTO v_case_id FROM public.investigation_case c WHERE c.alert_id = p_alert_id;
 
     IF v_case_id IS NOT NULL AND p_analyst_id IS NOT NULL THEN
@@ -526,12 +489,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- PUBLIC: sp_create_investigation_case
--- At most one case per alert. p_analyst_id opens the case and becomes the
--- initial assignee; must be ACTIVE. A repeated call returns the existing
--- case (p_created = FALSE) without writing anything.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_create_investigation_case(
     IN  p_alert_id   BIGINT,
     IN  p_analyst_id BIGINT,
@@ -563,7 +521,7 @@ BEGIN
         RAISE EXCEPTION 'Analyst % is not active', p_analyst_id USING ERRCODE = '55000';
     END IF;
 
-    -- Lock the alert so two simultaneous requests cannot both create a case.
+
     PERFORM 1 FROM public.aml_alert al WHERE al.alert_id = p_alert_id FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Alert % not found', p_alert_id USING ERRCODE = 'P0002';
@@ -586,11 +544,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- PUBLIC: sp_assign_analyst
--- Assigns an ACTIVE analyst to a non-closed case and appends an action.
--- Assigning the current assignee again is a no-op ('NO_CHANGE').
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_assign_analyst(
     IN  p_case_id      BIGINT,
     IN  p_analyst_id   BIGINT,
@@ -642,7 +596,7 @@ BEGIN
         updated_at  = CURRENT_TIMESTAMP
     WHERE c.case_id = p_case_id;
 
-    -- The action_type list has no ASSIGNED value, so OTHER is used.
+
     INSERT INTO public.investigation_action (case_id, performed_by, action_type, remarks)
     VALUES (p_case_id, p_performed_by, 'OTHER',
             COALESCE(NULLIF(btrim(p_remarks), ''),
@@ -654,11 +608,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- PUBLIC: sp_add_investigation_action
--- Appends a note-type action. Status-related action types are written only
--- by their dedicated procedures, so they are not accepted here.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_add_investigation_action(
     IN  p_case_id     BIGINT,
     IN  p_analyst_id  BIGINT,
@@ -694,12 +644,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- PUBLIC: sp_update_case_status
--- Approved matrix: OPEN -> IN_PROGRESS/CLOSED, IN_PROGRESS -> OPEN/CLOSED,
--- CLOSED is final. Same status is an error. Closing sets closed_at and
--- never touches the alert.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_update_case_status(
     IN  p_case_id    BIGINT,
     IN  p_new_status TEXT,
@@ -736,7 +681,7 @@ BEGIN
     v_allowed := CASE v_old
         WHEN 'OPEN'        THEN p_new_status IN ('IN_PROGRESS', 'CLOSED')
         WHEN 'IN_PROGRESS' THEN p_new_status IN ('OPEN', 'CLOSED')
-        ELSE FALSE   -- CLOSED is final (no reopen)
+        ELSE FALSE
     END;
 
     IF NOT v_allowed THEN

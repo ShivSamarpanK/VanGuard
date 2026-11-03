@@ -1,14 +1,4 @@
--- =====================================================================
--- VanGuard — database/test_runtime_role.sql
---
--- Permission and empty-state checks that are SAFE on the application
--- database: run while LOGGED IN AS vanguard_app (not via SET ROLE).
--- Nothing is written: every procedure call below uses inputs that fail
--- validation before any INSERT/UPDATE, and every result is printed as a
--- NOTICE (the runtime role cannot create temp tables).
---
--- Run: psql -h localhost -U vanguard_app -d VanGuard -v ON_ERROR_STOP=1 -f database/test_runtime_role.sql
--- =====================================================================
+
 
 \set ON_ERROR_STOP 1
 
@@ -24,10 +14,10 @@ BEGIN
         RAISE EXCEPTION 'Run this script logged in as vanguard_app (session_user = %)', session_user;
     END IF;
 
-    -- name, SQL, expected SQLSTATE ('' = must succeed)
+
     FOR v_test IN
         SELECT * FROM (VALUES
-            -- approved read functions work on empty data
+
             ('fn_get_dashboard_summary', 'SELECT * FROM public.fn_get_dashboard_summary()', ''),
             ('fn_get_risk_distribution', 'SELECT * FROM public.fn_get_risk_distribution()', ''),
             ('fn_get_recent_transactions', 'SELECT * FROM public.fn_get_recent_transactions(10)', ''),
@@ -56,7 +46,7 @@ BEGIN
              $q$CALL public.sp_create_analyst('x', 'not-an-email', NULL, NULL, NULL)$q$, '22023'),
             ('sp_create_merchant executable (blank name -> 22023)',
              $q$CALL public.sp_create_merchant('', NULL, NULL)$q$, '22023'),
-            -- approved procedures are executable (validation errors, no writes)
+
             ('sp_process_transaction executable (missing reference -> 22023)',
              $q$CALL public.sp_process_transaction(1, 2, NULL, 10, NULL, 'TRANSFER', NULL, 'COMPLETED', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)$q$, '22023'),
             ('sp_process_transaction blocks DEPOSIT (0A000)',
@@ -71,7 +61,7 @@ BEGIN
              $q$CALL public.sp_add_investigation_action(-1, -1, 'NOTE_ADDED', 'x', NULL)$q$, 'P0002'),
             ('sp_update_case_status executable (missing analyst -> P0002)',
              $q$CALL public.sp_update_case_status(-1, 'CLOSED', -1, NULL, NULL)$q$, 'P0002'),
-            -- direct business SQL is denied
+
             ('deny SELECT customer', 'SELECT * FROM public.customer', '42501'),
             ('deny SELECT "TRANSACTION"', 'SELECT * FROM public."TRANSACTION"', '42501'),
             ('deny SELECT alert_status_history', 'SELECT * FROM public.alert_status_history', '42501'),
@@ -97,7 +87,7 @@ BEGIN
             v_test.name, COALESCE(NULLIF(v_test.expected, ''), 'success'), COALESCE(NULLIF(v_state, ''), 'success');
     END LOOP;
 
-    -- genuine empty state (application DB holds no business records)
+
     v_ok := (SELECT total_transactions = 0 AND assessed_transactions = 0 AND suspicious_transactions = 0
                     AND open_alerts = 0 AND high_critical_alerts = 0 AND open_cases = 0
              FROM public.fn_get_dashboard_summary());

@@ -1,22 +1,10 @@
--- =====================================================================
--- VanGuard — database/views.sql : reporting views ONLY
---
--- Approved by the project owner on 21 Oct 2026 as a "basic set": plain
--- read-only joins/aggregates with no new business rules.
--- These views are internal objects. Flask must never query them directly;
--- later approved read functions (Prompt 2) may select from them.
--- Requires database/schema.sql to be installed first.
--- =====================================================================
+
 
 BEGIN;
 
 SET search_path = public;
 
--- ---------------------------------------------------------------------
--- vw_transaction_risk_summary
--- One row per transaction with sender/receiver account numbers, merchant
--- name and the current risk assessment (NULL columns if not yet assessed).
--- ---------------------------------------------------------------------
+
 CREATE VIEW vw_transaction_risk_summary AS
 SELECT
     t.transaction_id,
@@ -44,10 +32,7 @@ JOIN ACCOUNT ra              ON ra.account_id = t.receiver_account_id
 LEFT JOIN MERCHANT m         ON m.merchant_id = t.merchant_id
 LEFT JOIN RISK_ASSESSMENT a  ON a.transaction_id = t.transaction_id;
 
--- ---------------------------------------------------------------------
--- vw_alert_overview
--- One row per alert with its transaction, assessment and (optional) case.
--- ---------------------------------------------------------------------
+
 CREATE VIEW vw_alert_overview AS
 SELECT
     al.alert_id,
@@ -74,10 +59,7 @@ JOIN "TRANSACTION" t            ON t.transaction_id = al.transaction_id
 JOIN RISK_ASSESSMENT a          ON a.assessment_id = al.assessment_id
 LEFT JOIN INVESTIGATION_CASE c  ON c.alert_id = al.alert_id;
 
--- ---------------------------------------------------------------------
--- vw_case_overview
--- One row per investigation case with its alert and assigned analyst.
--- ---------------------------------------------------------------------
+
 CREATE VIEW vw_case_overview AS
 SELECT
     c.case_id,
@@ -99,12 +81,7 @@ FROM INVESTIGATION_CASE c
 JOIN AML_ALERT al       ON al.alert_id = c.alert_id
 LEFT JOIN ANALYST an    ON an.analyst_id = c.assigned_to;
 
--- ---------------------------------------------------------------------
--- vw_risk_distribution
--- Count of current assessments per suspicion level. All five levels are
--- always listed (the values allowed by ck_risk_assessment_level), so an
--- empty database returns five rows with count 0, never invented numbers.
--- ---------------------------------------------------------------------
+
 CREATE VIEW vw_risk_distribution AS
 SELECT
     lvl.suspicion_level,

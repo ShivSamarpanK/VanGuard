@@ -1,15 +1,15 @@
-# Secrets and local configuration
+
 .env
 *.pgpass
 pgpass.conf
 
-# Python
+
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# Editors / OS
+
 .vscode/
 .idea/
 Thumbs.db

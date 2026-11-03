@@ -1,21 +1,9 @@
--- =====================================================================
--- VanGuard — database/test_queries.sql : READ-ONLY catalog verification
---
--- Safe to run against the application database: it contains only SELECT
--- statements against the catalogs and COUNT(*) on business tables.
--- Every "diff" query must return ZERO rows for PASS.
--- Expected values are transcribed from docs/project/RDBMS_MASTER_PLAN.md Section 5/6/7
--- plus the approved ALERT_STATUS_HISTORY design (Section 20.3.5).
---
--- Run: psql -d vanguard -v ON_ERROR_STOP=1 -f database/test_queries.sql
--- =====================================================================
+
 
 SET search_path = public;
 \pset footer on
 
--- ---------------------------------------------------------------------
--- V1: exactly the 13 approved tables in schema public (diff -> 0 rows)
--- ---------------------------------------------------------------------
+
 \echo 'V1 table set diff (expect 0 rows)'
 WITH expected(table_name) AS (
     VALUES ('customer'), ('account'), ('merchant'), ('TRANSACTION'), ('risk_rule'),
@@ -34,21 +22,18 @@ UNION ALL
 SELECT 'unapproved', a.table_name FROM actual a
 WHERE NOT EXISTS (SELECT 1 FROM expected e WHERE e.table_name = a.table_name);
 
--- ---------------------------------------------------------------------
--- V2: every attribute — position, type/precision, NOT NULL, default,
---     identity (GENERATED ALWAYS = 'a').  diff -> 0 rows
--- ---------------------------------------------------------------------
+
 \echo 'V2 column diff (expect 0 rows)'
 WITH expected(table_name, column_name, ordinal, data_type, not_null, default_expr, identity) AS (
     VALUES
-    -- 5.1 CUSTOMER
+
     ('customer','customer_id',1,'bigint',true,NULL,'a'),
     ('customer','full_name',2,'character varying(150)',true,NULL,''),
     ('customer','email',3,'character varying(254)',false,NULL,''),
     ('customer','phone',4,'character varying(20)',false,NULL,''),
     ('customer','created_at',5,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('customer','status',6,'character varying(20)',true,'''ACTIVE''::character varying',''),
-    -- 5.2 ACCOUNT
+
     ('account','account_id',1,'bigint',true,NULL,'a'),
     ('account','customer_id',2,'bigint',true,NULL,''),
     ('account','account_number',3,'character varying(34)',true,NULL,''),
@@ -57,13 +42,13 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('account','currency_code',6,'character(3)',true,'''INR''::bpchar',''),
     ('account','created_at',7,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('account','status',8,'character varying(20)',true,'''ACTIVE''::character varying',''),
-    -- 5.3 MERCHANT
+
     ('merchant','merchant_id',1,'bigint',true,NULL,'a'),
     ('merchant','merchant_name',2,'character varying(150)',true,NULL,''),
     ('merchant','merchant_category',3,'character varying(80)',false,NULL,''),
     ('merchant','status',4,'character varying(20)',true,'''ACTIVE''::character varying',''),
     ('merchant','created_at',5,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.4 "TRANSACTION"
+
     ('TRANSACTION','transaction_id',1,'bigint',true,NULL,'a'),
     ('TRANSACTION','sender_account_id',2,'bigint',true,NULL,''),
     ('TRANSACTION','receiver_account_id',3,'bigint',true,NULL,''),
@@ -75,7 +60,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('TRANSACTION','status',9,'character varying(20)',true,'''PENDING''::character varying',''),
     ('TRANSACTION','reference_code',10,'character varying(100)',false,NULL,''),
     ('TRANSACTION','created_at',11,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.5 RISK_RULE
+
     ('risk_rule','rule_id',1,'bigint',true,NULL,'a'),
     ('risk_rule','rule_name',2,'character varying(100)',true,NULL,''),
     ('risk_rule','rule_type',3,'character varying(50)',true,NULL,''),
@@ -87,7 +72,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('risk_rule','is_enabled',9,'boolean',true,'true',''),
     ('risk_rule','created_at',10,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('risk_rule','updated_at',11,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.6 RISK_ASSESSMENT
+
     ('risk_assessment','assessment_id',1,'bigint',true,NULL,'a'),
     ('risk_assessment','transaction_id',2,'bigint',true,NULL,''),
     ('risk_assessment','risk_score',3,'numeric(5,2)',true,NULL,''),
@@ -97,7 +82,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('risk_assessment','assessed_at',7,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('risk_assessment','assessment_version',8,'integer',true,'1',''),
     ('risk_assessment','assessment_notes',9,'text',false,NULL,''),
-    -- 5.7 RISK_SIGNAL
+
     ('risk_signal','signal_id',1,'bigint',true,NULL,'a'),
     ('risk_signal','assessment_id',2,'bigint',true,NULL,''),
     ('risk_signal','rule_id',3,'bigint',true,NULL,''),
@@ -106,7 +91,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('risk_signal','score_contribution',6,'numeric(5,2)',true,'0',''),
     ('risk_signal','detected_at',7,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('risk_signal','evidence_summary',8,'text',false,NULL,''),
-    -- 5.8 AML_ALERT
+
     ('aml_alert','alert_id',1,'bigint',true,NULL,'a'),
     ('aml_alert','transaction_id',2,'bigint',true,NULL,''),
     ('aml_alert','assessment_id',3,'bigint',true,NULL,''),
@@ -118,7 +103,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('aml_alert','created_at',9,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('aml_alert','resolved_at',10,'timestamp with time zone',false,NULL,''),
     ('aml_alert','updated_at',11,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.9 EVIDENCE
+
     ('evidence','evidence_id',1,'bigint',true,NULL,'a'),
     ('evidence','alert_id',2,'bigint',true,NULL,''),
     ('evidence','source_transaction_id',3,'bigint',true,NULL,''),
@@ -127,7 +112,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('evidence','evidence_data',6,'jsonb',false,NULL,''),
     ('evidence','recorded_by',7,'bigint',false,NULL,''),
     ('evidence','created_at',8,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.10 ANALYST
+
     ('analyst','analyst_id',1,'bigint',true,NULL,'a'),
     ('analyst','full_name',2,'character varying(150)',true,NULL,''),
     ('analyst','email',3,'character varying(254)',true,NULL,''),
@@ -135,7 +120,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('analyst','department',5,'character varying(100)',false,NULL,''),
     ('analyst','status',6,'character varying(20)',true,'''ACTIVE''::character varying',''),
     ('analyst','created_at',7,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.11 INVESTIGATION_CASE
+
     ('investigation_case','case_id',1,'bigint',true,NULL,'a'),
     ('investigation_case','alert_id',2,'bigint',true,NULL,''),
     ('investigation_case','assigned_to',3,'bigint',false,NULL,''),
@@ -145,7 +130,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('investigation_case','opened_at',7,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
     ('investigation_case','closed_at',8,'timestamp with time zone',false,NULL,''),
     ('investigation_case','updated_at',9,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- 5.12 INVESTIGATION_ACTION
+
     ('investigation_action','action_id',1,'bigint',true,NULL,'a'),
     ('investigation_action','case_id',2,'bigint',true,NULL,''),
     ('investigation_action','performed_by',3,'bigint',true,NULL,''),
@@ -154,7 +139,7 @@ WITH expected(table_name, column_name, ordinal, data_type, not_null, default_exp
     ('investigation_action','previous_status',6,'character varying(30)',false,NULL,''),
     ('investigation_action','new_status',7,'character varying(30)',false,NULL,''),
     ('investigation_action','action_time',8,'timestamp with time zone',true,'CURRENT_TIMESTAMP',''),
-    -- ALERT_STATUS_HISTORY (approved 13th table)
+
     ('alert_status_history','history_id',1,'bigint',true,NULL,'a'),
     ('alert_status_history','alert_id',2,'bigint',true,NULL,''),
     ('alert_status_history','old_status',3,'character varying(30)',true,NULL,''),
@@ -194,9 +179,7 @@ WHERE NOT EXISTS (
     SELECT 1 FROM expected e
     WHERE e.table_name = a.table_name AND e.column_name = a.column_name);
 
--- ---------------------------------------------------------------------
--- V3: primary keys and UNIQUE constraints (diff -> 0 rows)
--- ---------------------------------------------------------------------
+
 \echo 'V3 PK/UNIQUE diff (expect 0 rows)'
 WITH expected(table_name, contype, cols) AS (
     VALUES
@@ -229,9 +212,7 @@ actual AS (
 UNION ALL
 (SELECT 'unexpected', * FROM actual EXCEPT SELECT 'unexpected', * FROM expected);
 
--- ---------------------------------------------------------------------
--- V4: foreign keys incl. referential action (r = RESTRICT) (diff -> 0 rows)
--- ---------------------------------------------------------------------
+
 \echo 'V4 FK diff (expect 0 rows)'
 WITH expected(table_name, cols, ref_table, ref_cols, on_delete) AS (
     VALUES
@@ -275,11 +256,7 @@ actual AS (
 UNION ALL
 (SELECT 'unexpected', * FROM actual EXCEPT SELECT 'unexpected', * FROM expected);
 
--- ---------------------------------------------------------------------
--- V5: CHECK constraints — name diff (-> 0 rows) and full definitions
---     (definitions printed for manual comparison with Section 5; their
---      behaviour is proven by the disposable negative tests).
--- ---------------------------------------------------------------------
+
 \echo 'V5a CHECK name diff (expect 0 rows)'
 WITH expected(table_name, conname) AS (
     VALUES
@@ -325,9 +302,7 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND k.contype = 'c'
 ORDER BY c.relname, k.conname;
 
--- ---------------------------------------------------------------------
--- V6: non-constraint indexes (diff -> 0 rows)
--- ---------------------------------------------------------------------
+
 \echo 'V6 secondary index diff (expect 0 rows)'
 WITH expected(index_name, table_name, cols) AS (
     VALUES
@@ -375,12 +350,10 @@ FROM idx a
 JOIN idx b ON a.indrelid = b.indrelid AND a.indexrelid <> b.indexrelid
 WHERE cardinality(a.keys) <= cardinality(b.keys)
   AND b.keys[1:cardinality(a.keys)] = a.keys
-  -- an index backing a PK/UNIQUE/FK-target constraint is never "redundant"
+
   AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = a.indexrelid);
 
--- ---------------------------------------------------------------------
--- V7: views and their column contracts (diff -> 0 rows)
--- ---------------------------------------------------------------------
+
 \echo 'V7 view column diff (expect 0 rows)'
 WITH expected(view_name, ordinal, column_name, data_type) AS (
     VALUES
@@ -453,10 +426,7 @@ actual AS (
 UNION ALL
 (SELECT 'unexpected', * FROM actual EXCEPT SELECT 'unexpected', * FROM expected);
 
--- ---------------------------------------------------------------------
--- V8: no application data — every business table must be empty
---     (risk_rule holds only the 4 approved configuration rows, rule_config.sql)
--- ---------------------------------------------------------------------
+
 \echo 'V8 row counts (expect all 0, except risk_rule = 4 approved config rows)'
 SELECT 'customer' AS table_name, COUNT(*) AS row_count FROM customer
 UNION ALL SELECT 'account', COUNT(*) FROM account
@@ -472,37 +442,33 @@ UNION ALL SELECT 'investigation_case', COUNT(*) FROM investigation_case
 UNION ALL SELECT 'investigation_action', COUNT(*) FROM investigation_action
 UNION ALL SELECT 'alert_status_history', COUNT(*) FROM alert_status_history;
 
--- ---------------------------------------------------------------------
--- V9: empty-data view behaviour
--- ---------------------------------------------------------------------
+
 \echo 'V9 empty-data view behaviour'
 SELECT 'vw_transaction_risk_summary' AS view_name, COUNT(*) AS row_count FROM vw_transaction_risk_summary
 UNION ALL SELECT 'vw_alert_overview', COUNT(*) FROM vw_alert_overview
 UNION ALL SELECT 'vw_case_overview', COUNT(*) FROM vw_case_overview;
 SELECT * FROM vw_risk_distribution ORDER BY level_order;
 
--- ---------------------------------------------------------------------
--- V10: routine inventory (Prompt 2) and no user triggers (diff -> 0 rows)
--- ---------------------------------------------------------------------
+
 \echo 'V10 routine inventory diff + user triggers (expect 0 rows)'
 WITH expected(kind, name) AS (
     VALUES
-    -- internal helpers (not granted to the app role)
+
     ('f','fn_check_limit'), ('f','fn_check_offset'), ('f','fn_check_search'), ('f','fn_classify_risk_level'),
     ('f','fn_evaluate_rule'), ('f','fn_rule_amount_history'), ('f','fn_rule_circular'),
     ('f','fn_rule_rapid'), ('f','fn_rule_relationships'),
-    -- approved read functions
+
     ('f','fn_get_alert_details'), ('f','fn_get_alert_evidence'), ('f','fn_get_alert_status_history'),
     ('f','fn_get_alerts'), ('f','fn_get_analysts'), ('f','fn_get_case_action_history'),
     ('f','fn_get_case_details'), ('f','fn_get_dashboard_summary'), ('f','fn_get_investigation_cases'),
     ('f','fn_get_recent_alerts'), ('f','fn_get_recent_transactions'), ('f','fn_get_risk_distribution'),
     ('f','fn_get_transaction_details'), ('f','fn_get_transaction_signals'), ('f','fn_get_transactions'),
     ('f','fn_search_alerts'), ('f','fn_search_transactions'),
-    -- procedures (sp_assess_transaction and sp_generate_aml_alert are internal)
+
     ('p','sp_add_investigation_action'), ('p','sp_assess_transaction'), ('p','sp_assign_analyst'),
     ('p','sp_create_investigation_case'), ('p','sp_generate_aml_alert'), ('p','sp_process_transaction'),
     ('p','sp_update_alert_status'), ('p','sp_update_case_status'),
-    -- master data (approved P3-T0, master_data.sql)
+
     ('p','sp_create_customer'), ('p','sp_create_account'), ('p','sp_create_analyst'), ('p','sp_create_merchant'),
     ('f','fn_get_customers'), ('f','fn_get_accounts'), ('f','fn_get_merchants')
 ),

@@ -1,26 +1,10 @@
--- =====================================================================
--- VanGuard — database/master_data.sql : master-data routines
---
--- Approved by the project owner on 21 Oct 2026 (audit entry P3-T0):
--- create customers, accounts, analysts and merchants, and list customers,
--- accounts and merchants for future form pick-lists.
---
--- Install order: after procedures.sql, BEFORE permissions.sql (which sets
--- ownership and grants). Same conventions as functions.sql/procedures.sql:
--- SECURITY DEFINER, fixed search_path, schema-qualified names, documented
--- SQLSTATEs (22023 invalid input, P0002 not found, 23505 duplicate).
---
--- These routines never change an existing balance: sp_create_account sets
--- the opening balance once, when the account row is created.
--- =====================================================================
+
 
 BEGIN;
 
 SET search_path = public;
 
--- ---------------------------------------------------------------------
--- WRITE: sp_create_customer
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_create_customer(
     IN  p_full_name   TEXT,
     IN  p_email       TEXT,
@@ -57,10 +41,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- WRITE: sp_create_account
--- p_opening_balance: NULL means 0; set once here and never changed later.
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_create_account(
     IN  p_customer_id     BIGINT,
     IN  p_account_number  TEXT,
@@ -108,9 +89,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- WRITE: sp_create_analyst  (application record only; no passwords)
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_create_analyst(
     IN  p_full_name  TEXT,
     IN  p_email      TEXT,
@@ -152,9 +131,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- WRITE: sp_create_merchant
--- ---------------------------------------------------------------------
+
 CREATE PROCEDURE public.sp_create_merchant(
     IN  p_merchant_name     TEXT,
     IN  p_merchant_category TEXT,
@@ -183,9 +160,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- READ: fn_get_customers
--- ---------------------------------------------------------------------
+
 CREATE FUNCTION public.fn_get_customers(p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
     customer_id BIGINT, full_name VARCHAR, email VARCHAR, phone VARCHAR, status VARCHAR,
@@ -209,9 +184,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- READ: fn_get_accounts  (p_customer_id NULL = all customers)
--- ---------------------------------------------------------------------
+
 CREATE FUNCTION public.fn_get_accounts(p_customer_id BIGINT, p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
     account_id BIGINT, account_number VARCHAR, account_type VARCHAR, currency_code CHAR(3),
@@ -237,9 +210,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- READ: fn_get_merchants
--- ---------------------------------------------------------------------
+
 CREATE FUNCTION public.fn_get_merchants(p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
     merchant_id BIGINT, merchant_name VARCHAR, merchant_category VARCHAR, status VARCHAR, created_at TIMESTAMPTZ

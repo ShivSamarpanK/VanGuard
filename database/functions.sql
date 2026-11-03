@@ -1,30 +1,10 @@
--- =====================================================================
--- VanGuard — database/functions.sql : helper, rule and read functions
---
--- Requires schema.sql and views.sql. Run permissions.sql afterwards
--- (it sets ownership and grants; nothing here is granted on its own).
---
--- Two kinds of functions:
---   INTERNAL helpers (fn_classify_risk_level, fn_check_*, fn_rule_*,
---     fn_evaluate_rule): SECURITY INVOKER, never granted to the app role.
---   PUBLIC read functions (fn_get_*, fn_search_*): SECURITY DEFINER with a
---     fixed search_path; the only way Flask may read business data.
---
--- Error codes raised by VanGuard routines (see docs/database/DATABASE_ROUTINE_CONTRACT.md):
---   22023 invalid input value        P0002 referenced row not found
---   55000 invalid state/transition   0A000 transaction type not supported
---   23505 reference_code reused with a different payload
--- =====================================================================
+
 
 BEGIN;
 
 SET search_path = public;
 
--- =====================================================================
--- INTERNAL HELPERS
--- =====================================================================
 
--- The ONLY place the score bands are defined (Section 3 / Section 11).
 CREATE FUNCTION public.fn_classify_risk_level(p_score NUMERIC)
 RETURNS VARCHAR(20)
 LANGUAGE plpgsql
@@ -50,7 +30,7 @@ BEGIN
 END
 $$;
 
--- Page size for list functions: NULL means 50; allowed range 1..500.
+
 CREATE FUNCTION public.fn_check_limit(p_limit INTEGER)
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -69,7 +49,7 @@ BEGIN
 END
 $$;
 
--- Row offset for list functions: NULL means 0; must not be negative.
+
 CREATE FUNCTION public.fn_check_offset(p_offset INTEGER)
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -88,8 +68,7 @@ BEGIN
 END
 $$;
 
--- Turns free search text into a safe ILIKE pattern ('%text%'), escaping
--- the LIKE wildcards so user input is always matched literally.
+
 CREATE FUNCTION public.fn_check_search(p_search TEXT)
 RETURNS TEXT
 LANGUAGE plpgsql
@@ -112,15 +91,7 @@ BEGIN
 END
 $$;
 
--- =====================================================================
--- RULE DETECTORS (Section 11, approved spec in audit entry P2-T0)
--- All look backwards from the assessed transaction T: a row counts as
--- "before or at T" when (time, id) <= (T.time, T.id), which makes the
--- result deterministic even when two transactions share a timestamp.
--- Only COMPLETED transactions are used.
--- =====================================================================
 
--- R1: three-account cycles closed by T (T = A->B, X = B->C, Y = C->A).
 CREATE FUNCTION public.fn_rule_circular(p_transaction_id BIGINT, p_window_minutes INTEGER)
 RETURNS TABLE (via_account_id BIGINT, second_leg_id BIGINT, third_leg_id BIGINT)
 LANGUAGE plpgsql
@@ -134,22 +105,22 @@ BEGIN
            y.transaction_id
     FROM public."TRANSACTION" t
     JOIN public."TRANSACTION" x
-      ON x.sender_account_id = t.receiver_account_id          -- B -> C
+      ON x.sender_account_id = t.receiver_account_id
     JOIN public."TRANSACTION" y
-      ON y.sender_account_id = x.receiver_account_id          -- C -> A
+      ON y.sender_account_id = x.receiver_account_id
      AND y.receiver_account_id = t.sender_account_id
     WHERE t.transaction_id = p_transaction_id
       AND x.status = 'COMPLETED'
       AND y.status = 'COMPLETED'
       AND x.transaction_id <> t.transaction_id
       AND y.transaction_id <> t.transaction_id
-      -- C must be a third, distinct account
+
       AND x.receiver_account_id <> t.sender_account_id
       AND x.receiver_account_id <> t.receiver_account_id
-      -- look-back only
+
       AND (x.transaction_time, x.transaction_id) <= (t.transaction_time, t.transaction_id)
       AND (y.transaction_time, y.transaction_id) <= (t.transaction_time, t.transaction_id)
-      -- inside the window, if one is configured
+
       AND (p_window_minutes IS NULL
            OR (x.transaction_time >= t.transaction_time - make_interval(mins => p_window_minutes)
                AND y.transaction_time >= t.transaction_time - make_interval(mins => p_window_minutes)))
@@ -157,8 +128,7 @@ BEGIN
 END
 $$;
 
--- R2: the sender's completed outgoing transactions inside the window
--- (T itself included).
+
 CREATE FUNCTION public.fn_rule_rapid(p_transaction_id BIGINT, p_window_minutes INTEGER)
 RETURNS TABLE (transaction_id BIGINT, transaction_time TIMESTAMPTZ)
 LANGUAGE plpgsql
@@ -180,8 +150,7 @@ BEGIN
 END
 $$;
 
--- R3: history of the sender's completed outgoing amounts strictly before T
--- (T excluded). Optional window limits how far back the history goes.
+
 CREATE FUNCTION public.fn_rule_amount_history(p_transaction_id BIGINT, p_window_minutes INTEGER)
 RETURNS TABLE (history_count INTEGER, baseline_amount NUMERIC)
 LANGUAGE plpgsql
@@ -203,9 +172,7 @@ BEGIN
 END
 $$;
 
--- R4: counterparties the sender paid inside the window but never paid
--- before the window began. One row per new counterparty, with the first
--- in-window transaction to it.
+
 CREATE FUNCTION public.fn_rule_relationships(p_transaction_id BIGINT, p_window_minutes INTEGER)
 RETURNS TABLE (counterparty_account_id BIGINT, first_transaction_id BIGINT)
 LANGUAGE plpgsql
@@ -236,10 +203,7 @@ BEGIN
 END
 $$;
 
--- Evaluates ONE configured rule for ONE transaction and returns a uniform
--- result. Used by sp_assess_transaction (signals) and sp_generate_aml_alert
--- (evidence). A rule whose required settings are missing, or whose history
--- is insufficient, is reported as evaluated = FALSE with a note.
+
 CREATE FUNCTION public.fn_evaluate_rule(p_transaction_id BIGINT, p_rule_id BIGINT)
 RETURNS TABLE (
     evaluated               BOOLEAN,
@@ -273,7 +237,7 @@ BEGIN
         RAISE EXCEPTION 'Transaction % not found', p_transaction_id USING ERRCODE = 'P0002';
     END IF;
 
-    -- Defaults: evaluated, not fired.
+
     evaluated := TRUE;
     fired := FALSE;
     score_contribution := 0;
@@ -336,7 +300,7 @@ BEGIN
             FROM public.fn_rule_amount_history(p_transaction_id, v_rule.time_window_minutes) h;
 
             IF v_count < v_rule.minimum_history_count OR v_count = 0 THEN
-                -- Insufficient history: do not claim "normal" (Section 11 R3).
+
                 evaluated := FALSE;
                 note := format('%s not evaluated: %s of %s required earlier completed outgoing transactions',
                                v_rule.rule_type, v_count, GREATEST(v_rule.minimum_history_count, 1));
@@ -387,22 +351,15 @@ BEGIN
 END
 $$;
 
--- =====================================================================
--- PUBLIC READ FUNCTIONS (Section 9.1) — SECURITY DEFINER, STABLE.
--- Missing IDs return zero rows (a genuine empty state), never an error.
--- =====================================================================
 
--- ---------------------------------------------------------------------
--- Dashboard
--- ---------------------------------------------------------------------
 CREATE FUNCTION public.fn_get_dashboard_summary()
 RETURNS TABLE (
     total_transactions      BIGINT,
     assessed_transactions   BIGINT,
-    suspicious_transactions BIGINT,   -- HIGH + CRITICAL (owner decision)
-    open_alerts             BIGINT,   -- OPEN, UNDER_REVIEW, ESCALATED
-    high_critical_alerts    BIGINT,   -- unresolved alerts with HIGH/CRITICAL severity
-    open_cases              BIGINT    -- OPEN, IN_PROGRESS
+    suspicious_transactions BIGINT,
+    open_alerts             BIGINT,
+    high_critical_alerts    BIGINT,
+    open_cases              BIGINT
 )
 LANGUAGE plpgsql
 STABLE
@@ -489,9 +446,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- Transactions
--- ---------------------------------------------------------------------
+
 CREATE FUNCTION public.fn_get_transactions(
     p_status TEXT, p_level TEXT, p_from TIMESTAMPTZ, p_to TIMESTAMPTZ, p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
@@ -534,8 +489,7 @@ BEGIN
 END
 $$;
 
--- Matches transaction ID (only when the text is a whole number), reference
--- code, or sender/receiver account number. Wildcards in the text are literal.
+
 CREATE FUNCTION public.fn_search_transactions(p_search TEXT, p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
     transaction_id BIGINT, reference_code VARCHAR, transaction_type VARCHAR, transaction_status VARCHAR,
@@ -607,7 +561,7 @@ BEGIN
     JOIN public.customer rc      ON rc.customer_id = ra.customer_id
     LEFT JOIN public.merchant m  ON m.merchant_id = t.merchant_id
     LEFT JOIN public.risk_assessment a ON a.transaction_id = t.transaction_id
-    -- primary alert = the earliest alert for this transaction
+
     LEFT JOIN LATERAL (
         SELECT al.alert_id, al.alert_type, al.severity, al.alert_status
         FROM public.aml_alert al
@@ -641,9 +595,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- Alerts
--- ---------------------------------------------------------------------
+
 CREATE FUNCTION public.fn_get_alerts(p_status TEXT, p_severity TEXT, p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
     alert_id BIGINT, alert_type VARCHAR, severity VARCHAR, alert_status VARCHAR, title VARCHAR,
@@ -679,7 +631,7 @@ BEGIN
 END
 $$;
 
--- Matches alert ID or transaction ID (whole numbers), title or alert type.
+
 CREATE FUNCTION public.fn_search_alerts(p_search TEXT, p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
     alert_id BIGINT, alert_type VARCHAR, severity VARCHAR, alert_status VARCHAR, title VARCHAR,
@@ -778,7 +730,7 @@ BEGIN
 END
 $$;
 
--- Approved by the owner on 21 Oct 2026 (contract section 2.1).
+
 CREATE FUNCTION public.fn_get_alert_status_history(p_alert_id BIGINT)
 RETURNS TABLE (
     history_id BIGINT, old_status VARCHAR, new_status VARCHAR, changed_at TIMESTAMPTZ,
@@ -800,9 +752,7 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------
--- Cases
--- ---------------------------------------------------------------------
+
 CREATE FUNCTION public.fn_get_investigation_cases(
     p_status TEXT, p_priority TEXT, p_assigned_to BIGINT, p_limit INTEGER, p_offset INTEGER)
 RETURNS TABLE (
@@ -890,7 +840,7 @@ BEGIN
 END
 $$;
 
--- Analyst list for assignment drop-downs; active analysts only by default.
+
 CREATE FUNCTION public.fn_get_analysts(p_active_only BOOLEAN DEFAULT TRUE)
 RETURNS TABLE (
     analyst_id BIGINT, full_name VARCHAR, email VARCHAR, role VARCHAR, department VARCHAR, status VARCHAR

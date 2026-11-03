@@ -1,24 +1,4 @@
--- =====================================================================
--- VanGuard — database/test_engine_disposable.sql
---
--- !!! DISPOSABLE TEST DATABASE ONLY !!!
--- Tests the PL/pgSQL engine: four rules, scoring/boundaries, replay,
--- reassessment/upgrade/downgrade, alert policy, alert-status history,
--- cases/actions, read functions, rollback/atomicity, permissions and
--- account-balance invariance. Inserts fictional fixtures, so it aborts
--- unless the database name starts with 'vanguard_test_'.
---
--- Usage (from repo root):
---   createdb vanguard_test_<suffix>
---   psql -d vanguard_test_<suffix> -v ON_ERROR_STOP=1 -f database/schema.sql
---   ... views.sql, functions.sql, procedures.sql, master_data.sql, permissions.sql, rule_config.sql
---   psql -d vanguard_test_<suffix> -v ON_ERROR_STOP=1 -f database/test_engine_disposable.sql
---   dropdb vanguard_test_<suffix>
---
--- Business calls run as the real runtime role (SET ROLE vanguard_app).
--- Only fixtures, rule-weight changes and the internal reassessment
--- procedure run as the admin.
--- =====================================================================
+
 
 \set ON_ERROR_STOP 1
 
@@ -32,9 +12,7 @@ $$;
 
 SET search_path = public;
 
--- ---------------------------------------------------------------------
--- Test harness (temporary objects; disappear with the session)
--- ---------------------------------------------------------------------
+
 CREATE TEMP TABLE test_result (
     test_no   SERIAL,
     test_name TEXT,
@@ -79,9 +57,7 @@ BEGIN
 END
 $$;
 
--- Submits one COMPLETED (by default) transaction through the public
--- procedure. p_minutes is the offset from a fixed base time, so every
--- scenario is deterministic.
+
 CREATE FUNCTION pg_temp.tx(p_sender BIGINT, p_receiver BIGINT, p_amount NUMERIC, p_minutes INTEGER,
                            p_ref TEXT, p_status TEXT DEFAULT 'COMPLETED')
 RETURNS TABLE (transaction_id BIGINT, replayed BOOLEAN, assessment_id BIGINT, risk_score NUMERIC,
@@ -100,7 +76,7 @@ BEGIN
 END
 $$;
 
--- Internal reassessment (admin only).
+
 CREATE FUNCTION pg_temp.reassess(p_transaction_id BIGINT)
 RETURNS TABLE (assessment_id BIGINT, assessment_version INTEGER, risk_score NUMERIC,
                suspicion_level VARCHAR, alert_id BIGINT, alert_created BOOLEAN)
@@ -117,16 +93,14 @@ $$;
 CREATE TEMP TABLE r (name TEXT PRIMARY KEY, transaction_id BIGINT, replayed BOOLEAN, assessment_id BIGINT,
                      risk_score NUMERIC, suspicion_level VARCHAR, alert_id BIGINT, alert_created BOOLEAN);
 
--- The harness must be usable by the runtime role during SET ROLE.
+
 GRANT ALL ON test_result, r TO vanguard_app;
 GRANT USAGE ON SEQUENCE test_result_test_no_seq TO vanguard_app;
 GRANT EXECUTE ON FUNCTION pg_temp.expect_error(TEXT, TEXT, TEXT), pg_temp.expect_ok(TEXT, TEXT),
       pg_temp.expect_true(TEXT, BOOLEAN), pg_temp.tx(BIGINT, BIGINT, NUMERIC, INTEGER, TEXT, TEXT)
       TO vanguard_app;
 
--- ---------------------------------------------------------------------
--- Fictional fixtures (admin; disposable DB only)
--- ---------------------------------------------------------------------
+
 INSERT INTO customer (full_name) VALUES ('Test Customer');
 INSERT INTO account (customer_id, account_number, account_type, balance)
 SELECT 1, 'ACC-' || lpad(g::TEXT, 2, '0'), 'SAVINGS', 1000.00
@@ -140,9 +114,7 @@ CREATE TEMP TABLE balance_before AS SELECT account_id, balance FROM account;
 SELECT pg_temp.expect_true('Setup: 4 approved rules configured (35/25/20/20)',
     (SELECT COUNT(*) = 4 AND SUM(weight) = 100 FROM risk_rule WHERE is_enabled));
 
--- =====================================================================
--- SCORE BANDS (single classification function)
--- =====================================================================
+
 SELECT pg_temp.expect_true('Band 0 -> NORMAL', fn_classify_risk_level(0) = 'NORMAL');
 SELECT pg_temp.expect_true('Band 19 -> NORMAL', fn_classify_risk_level(19) = 'NORMAL');
 SELECT pg_temp.expect_true('Band 19.99 -> NORMAL', fn_classify_risk_level(19.99) = 'NORMAL');
@@ -158,14 +130,10 @@ SELECT pg_temp.expect_error('Band -0.01 rejected', 'SELECT fn_classify_risk_leve
 SELECT pg_temp.expect_error('Band 100.01 rejected', 'SELECT fn_classify_risk_level(100.01)', '22023');
 SELECT pg_temp.expect_error('Band NULL rejected', 'SELECT fn_classify_risk_level(NULL)', '22023');
 
--- =====================================================================
--- Everything below runs as the runtime role unless RESET ROLE is used.
--- =====================================================================
+
 SET ROLE vanguard_app;
 
--- ---------------------------------------------------------------------
--- NORMAL transaction: no signals
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'normal', * FROM pg_temp.tx(1, 2, 100, 0, 'N-1');
 SELECT pg_temp.expect_true('NORMAL: score 0, level NORMAL, no alert',
     (SELECT risk_score = 0 AND suspicion_level = 'NORMAL' AND alert_id IS NULL AND NOT alert_created AND NOT replayed FROM r WHERE name = 'normal'));
@@ -175,9 +143,7 @@ SELECT pg_temp.expect_true('NORMAL: primary pattern NONE and zero signals',
 SELECT pg_temp.expect_true('NORMAL: amount rule recorded as NOT evaluated (no history)',
     (SELECT assessment_notes LIKE '%AMOUNT_ANOMALY not evaluated: 0 of 5%' FROM fn_get_transaction_details((SELECT transaction_id FROM r WHERE name = 'normal'))));
 
--- ---------------------------------------------------------------------
--- R1 CIRCULAR
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'c1', * FROM pg_temp.tx(3, 4, 100, 0, 'C-1');
 INSERT INTO r SELECT 'c2', * FROM pg_temp.tx(4, 5, 100, 60, 'C-2');
 INSERT INTO r SELECT 'c3', * FROM pg_temp.tx(5, 3, 100, 120, 'C-3');
@@ -206,9 +172,7 @@ INSERT INTO r SELECT 'cp3', * FROM pg_temp.tx(11, 9, 100, 20, 'CP-3');
 SELECT pg_temp.expect_true('R1: cycle with a non-COMPLETED leg does not fire',
     (SELECT risk_score = 0 FROM r WHERE name = 'cp3'));
 
--- ---------------------------------------------------------------------
--- R2 RAPID MOVEMENT (window 60, threshold 5)
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'rp' || g, t.* FROM generate_series(1, 5) g, LATERAL pg_temp.tx(12, 13, 100, (g - 1) * 10, 'RP-' || g) t;
 SELECT pg_temp.expect_true('R2: 4th transaction (count 4) does not fire',
     (SELECT risk_score = 0 FROM r WHERE name = 'rp4'));
@@ -227,9 +191,7 @@ INSERT INTO r SELECT 'rb' || g, t.* FROM generate_series(1, 5) g, LATERAL pg_tem
 SELECT pg_temp.expect_true('R2: window boundary is inclusive (exactly 60 min apart -> fires)',
     (SELECT risk_score = 25 FROM r WHERE name = 'rb5'));
 
--- ---------------------------------------------------------------------
--- R3 AMOUNT ANOMALY (threshold 3x, minimum history 5)
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'am' || g, t.* FROM generate_series(1, 5) g, LATERAL pg_temp.tx(18, 19, 100, (g - 1) * 1440, 'AM-' || g) t;
 INSERT INTO r SELECT 'am6', * FROM pg_temp.tx(18, 19, 300, 5 * 1440, 'AM-6');
 SELECT pg_temp.expect_true('R3: 300 vs baseline 100 (5 prior) fires -> 20 LOW',
@@ -249,9 +211,7 @@ SELECT pg_temp.expect_true('R3: insufficient history (4 of 5) -> not evaluated, 
     (SELECT risk_score = 0 FROM r WHERE name = 'ai5')
     AND (SELECT assessment_notes LIKE '%AMOUNT_ANOMALY not evaluated: 4 of 5%' FROM fn_get_transaction_details((SELECT transaction_id FROM r WHERE name = 'ai5'))));
 
--- ---------------------------------------------------------------------
--- R4 UNUSUAL RELATIONSHIPS (window 1440, threshold 3)
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'u1', * FROM pg_temp.tx(24, 25, 100, 0, 'U-1');
 INSERT INTO r SELECT 'u2', * FROM pg_temp.tx(24, 26, 100, 60, 'U-2');
 INSERT INTO r SELECT 'u3', * FROM pg_temp.tx(24, 27, 100, 120, 'U-3');
@@ -267,9 +227,7 @@ INSERT INTO r SELECT 'uo3', * FROM pg_temp.tx(28, 27, 100, 3120, 'UO-3');
 SELECT pg_temp.expect_true('R4: counterparty paid before the window is not new (2 new -> no fire)',
     (SELECT risk_score = 0 FROM r WHERE name = 'uo3'));
 
--- ---------------------------------------------------------------------
--- MULTI-SIGNAL -> HIGH alert (circular 35 + rapid 25 = 60)
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'h1', * FROM pg_temp.tx(29, 30, 100, 0, 'H-1');
 INSERT INTO r SELECT 'h2', * FROM pg_temp.tx(30, 31, 100, 5, 'H-2');
 INSERT INTO r SELECT 'h' || (g + 2), t.* FROM generate_series(1, 4) g, LATERAL pg_temp.tx(31, 32, 100, 5 + g * 5, 'H-' || (g + 2)) t;
@@ -292,9 +250,7 @@ SELECT pg_temp.expect_true('ALERT: creation writes no initial status-history row
 SELECT pg_temp.expect_true('POLICY: no alert for NORMAL/LOW transactions',
     (SELECT COUNT(*) = 1 FROM fn_get_alerts(NULL, NULL, 500, 0)));
 
--- ---------------------------------------------------------------------
--- REPLAY / IDEMPOTENT SUBMISSION
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'replay', * FROM pg_temp.tx(31, 29, 100, 30, 'H-7');
 SELECT pg_temp.expect_true('REPLAY: same reference + payload returns same transaction, replayed = true',
     (SELECT a.transaction_id = b.transaction_id AND b.replayed AND NOT b.alert_created AND a.alert_id = b.alert_id
@@ -307,9 +263,7 @@ SELECT pg_temp.expect_ok('REPLAY: omitted time still counts as the same submissi
 SELECT pg_temp.expect_error('REPLAY: same reference with a different amount is rejected',
     $q$CALL sp_process_transaction(31, 29, NULL, 101, NULL, 'TRANSFER', NULL, 'COMPLETED', 'H-7', NULL, NULL, NULL, NULL, NULL, NULL, NULL)$q$, '23505');
 
--- ---------------------------------------------------------------------
--- INPUT VALIDATION (each must leave no rows behind)
--- ---------------------------------------------------------------------
+
 RESET ROLE;
 CREATE TEMP TABLE count_before AS SELECT total_transactions FROM fn_get_dashboard_summary();
 GRANT SELECT ON count_before TO vanguard_app;
@@ -334,17 +288,13 @@ SELECT pg_temp.expect_true('VALIDATE: rejected submissions stored nothing',
 SELECT pg_temp.expect_ok('VALIDATE: PAYMENT with merchant accepted',
     $q$CALL sp_process_transaction(33, 34, 1, 10, 'INR', 'PAYMENT', '2026-02-01 00:00+00', 'COMPLETED', 'PM-1', NULL, NULL, NULL, NULL, NULL, NULL, NULL)$q$);
 
--- ---------------------------------------------------------------------
--- NON-COMPLETED transactions are stored but not assessed
--- ---------------------------------------------------------------------
+
 INSERT INTO r SELECT 'pending', * FROM pg_temp.tx(35, 36, 100, 0, 'P-1', 'PENDING');
 SELECT pg_temp.expect_true('PENDING: stored, no assessment, NULL score/level',
     (SELECT transaction_id IS NOT NULL AND assessment_id IS NULL AND risk_score IS NULL AND suspicion_level IS NULL FROM r WHERE name = 'pending')
     AND (SELECT assessment_id IS NULL FROM fn_get_transaction_details((SELECT transaction_id FROM r WHERE name = 'pending'))));
 
--- ---------------------------------------------------------------------
--- ALERT STATUS + HISTORY (before any case exists)
--- ---------------------------------------------------------------------
+
 RESET ROLE;
 CREATE TEMP TABLE alert1 AS SELECT alert_id FROM r WHERE name = 'high';
 GRANT SELECT ON alert1 TO vanguard_app;
@@ -388,9 +338,7 @@ SELECT pg_temp.expect_error('HISTORY: missing analyst rejected',
 SELECT pg_temp.expect_true('HISTORY: failed calls wrote no history (still 3 rows)',
     (SELECT COUNT(*) = 3 FROM fn_get_alert_status_history((SELECT alert_id FROM alert1))));
 
--- ---------------------------------------------------------------------
--- INVESTIGATION CASES AND ACTIONS
--- ---------------------------------------------------------------------
+
 SELECT pg_temp.expect_error('CASE: inactive analyst cannot open/assign',
     format('CALL sp_create_investigation_case(%s, 3, %L, NULL, NULL, NULL)', (SELECT alert_id FROM alert1), 'HIGH'), '55000');
 SELECT pg_temp.expect_error('CASE: missing alert', $q$CALL sp_create_investigation_case(999999, 1, 'HIGH', NULL, NULL, NULL)$q$, 'P0002');
@@ -460,9 +408,7 @@ SELECT pg_temp.expect_error('CASE: missing case rejected', $q$CALL sp_add_invest
 SELECT pg_temp.expect_true('CASE: rejected calls wrote no actions (still 6)',
     (SELECT COUNT(*) = 6 FROM fn_get_case_action_history(1)));
 
--- ---------------------------------------------------------------------
--- READ FUNCTIONS: filters, pagination, search, empty results
--- ---------------------------------------------------------------------
+
 SELECT pg_temp.expect_true('READ: transactions list returns every transaction',
     (SELECT COUNT(*) FROM fn_get_transactions(NULL, NULL, NULL, NULL, 500, 0)) = (SELECT total_transactions FROM fn_get_dashboard_summary()));
 SELECT pg_temp.expect_true('READ: level filter HIGH returns only HIGH',
@@ -512,9 +458,7 @@ SELECT pg_temp.expect_true('READ: recent lists are newest first',
     (SELECT transaction_id FROM fn_get_recent_transactions(1)) =
     (SELECT transaction_id FROM fn_get_transactions(NULL, NULL, NULL, NULL, 1, 0)));
 
--- =====================================================================
--- PERMISSIONS (still running as vanguard_app)
--- =====================================================================
+
 SELECT pg_temp.expect_true('PERM: running as vanguard_app', current_user = 'vanguard_app');
 SELECT pg_temp.expect_error('PERM: SELECT customer denied', 'SELECT * FROM customer', '42501');
 SELECT pg_temp.expect_error('PERM: SELECT "TRANSACTION" denied', 'SELECT * FROM "TRANSACTION"', '42501');
@@ -535,7 +479,7 @@ SELECT pg_temp.expect_error('PERM: CREATE TABLE in public denied', 'CREATE TABLE
 
 RESET ROLE;
 
--- Catalog-level privilege audit (admin)
+
 SELECT pg_temp.expect_true('PERM: app role has no table/view privilege of any kind',
     NOT EXISTS (
         SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -578,9 +522,7 @@ SELECT pg_temp.expect_true('PERM: routines created later are not executable by P
     NOT has_function_privilege('vanguard_app', 'public.zz_new_function_default_acl()', 'EXECUTE'));
 DROP FUNCTION public.zz_new_function_default_acl();
 
--- =====================================================================
--- REASSESSMENT (internal procedure, admin)
--- =====================================================================
+
 CREATE TEMP TABLE hi AS
 SELECT r.transaction_id, r.assessment_id, r.alert_id,
        (SELECT COUNT(*) FROM evidence e WHERE e.alert_id = r.alert_id) AS evidence_count,
@@ -599,7 +541,7 @@ SELECT pg_temp.expect_true('REASSESS: no new alert, same alert returned, evidenc
     AND (SELECT COUNT(*) = 1 FROM aml_alert al JOIN hi ON al.transaction_id = hi.transaction_id)
     AND (SELECT COUNT(*) FROM evidence e JOIN hi ON e.alert_id = hi.alert_id) = (SELECT evidence_count FROM hi));
 
--- Upgrade with an existing alert: rapid weight 45 -> 35 + 45 = 80 CRITICAL
+
 UPDATE risk_rule SET weight = 45, updated_at = CURRENT_TIMESTAMP WHERE rule_type = 'RAPID_MOVEMENT';
 SELECT * FROM pg_temp.reassess((SELECT transaction_id FROM hi)) \gset up_
 SELECT pg_temp.expect_true('UPGRADE: 80 -> CRITICAL, version 3',
@@ -609,7 +551,7 @@ SELECT pg_temp.expect_true('UPGRADE: existing alert NOT modified (severity HIGH,
     AND (SELECT assessment_notes LIKE '%changed level from HIGH to CRITICAL; existing alert % left unchanged%'
          FROM risk_assessment a, hi WHERE a.assessment_id = hi.assessment_id));
 
--- Cap at 100: circular weight 100 + rapid 45 = 145 -> 100
+
 UPDATE risk_rule SET weight = 100 WHERE rule_type = 'CIRCULAR_TRANSACTION';
 SELECT * FROM pg_temp.reassess((SELECT transaction_id FROM hi)) \gset cap_
 SELECT pg_temp.expect_true('CAP: 145 is capped at 100 CRITICAL',
@@ -617,7 +559,7 @@ SELECT pg_temp.expect_true('CAP: 145 is capped at 100 CRITICAL',
 UPDATE risk_rule SET weight = 35 WHERE rule_type = 'CIRCULAR_TRANSACTION';
 UPDATE risk_rule SET weight = 25 WHERE rule_type = 'RAPID_MOVEMENT';
 
--- Downgrade: disable circular -> only rapid 25 LOW
+
 UPDATE risk_rule SET is_enabled = FALSE WHERE rule_type = 'CIRCULAR_TRANSACTION';
 SELECT * FROM pg_temp.reassess((SELECT transaction_id FROM hi)) \gset down_
 SELECT pg_temp.expect_true('DOWNGRADE: 25 LOW, one signal, primary RAPID_MOVEMENT',
@@ -635,7 +577,7 @@ SELECT pg_temp.expect_true('RE-UPGRADE to HIGH: still exactly one alert, version
     :'back_suspicion_level' = 'HIGH' AND :'back_alert_created' = 'f' AND :back_assessment_version = 6
     AND (SELECT COUNT(*) = 1 FROM aml_alert al JOIN hi ON al.transaction_id = hi.transaction_id));
 
--- Upgrade WITHOUT an existing alert creates one (circular-only transaction c3)
+
 UPDATE risk_rule SET weight = 40 WHERE rule_type = 'CIRCULAR_TRANSACTION';
 SELECT * FROM pg_temp.reassess((SELECT transaction_id FROM r WHERE name = 'c3')) \gset med_
 SELECT pg_temp.expect_true('MEDIUM (40): no alert',
@@ -654,9 +596,7 @@ SELECT pg_temp.expect_error('REASSESS: missing transaction rejected', 'CALL sp_a
 SELECT pg_temp.expect_error('ALERT GEN: assessment/transaction mismatch rejected',
     format('CALL sp_generate_aml_alert(%s, %s, NULL, NULL)', (SELECT transaction_id FROM r WHERE name = 'normal'), (SELECT assessment_id FROM hi)), '22023');
 
--- =====================================================================
--- ROLLBACK / ATOMICITY (test-only failure injection)
--- =====================================================================
+
 CREATE FUNCTION pg_temp.fail_trigger() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'injected failure' USING ERRCODE = 'XX999';
@@ -665,7 +605,7 @@ $$;
 GRANT EXECUTE ON FUNCTION pg_temp.fail_trigger() TO vanguard_owner, vanguard_app;
 CREATE TRIGGER zz_fail_evidence BEFORE INSERT ON evidence FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_trigger();
 
--- Build a HIGH scenario whose final call fails while writing evidence.
+
 SET ROLE vanguard_app;
 INSERT INTO r SELECT 'x1', * FROM pg_temp.tx(37, 38, 100, 0, 'X-1');
 INSERT INTO r SELECT 'x2', * FROM pg_temp.tx(38, 39, 100, 5, 'X-2');
@@ -693,7 +633,7 @@ SELECT pg_temp.expect_true('ROLLBACK: the same submission succeeds after the fai
     (SELECT NOT replayed AND alert_created AND suspicion_level = 'HIGH' FROM r WHERE name = 'x7'));
 RESET ROLE;
 
--- Reassessment failure leaves the previous assessment intact.
+
 CREATE TEMP TABLE before_reassess AS
 SELECT a.assessment_version, (SELECT COUNT(*) FROM risk_signal s WHERE s.assessment_id = a.assessment_id) AS signal_count
 FROM risk_assessment a JOIN hi ON a.assessment_id = hi.assessment_id;
@@ -706,9 +646,7 @@ SELECT pg_temp.expect_true('ROLLBACK: version and signals unchanged after failed
             AND (SELECT COUNT(*) FROM risk_signal s WHERE s.assessment_id = a.assessment_id) = b.signal_count
      FROM risk_assessment a JOIN hi ON a.assessment_id = hi.assessment_id, before_reassess b));
 
--- =====================================================================
--- DASHBOARD CONSISTENCY AND BALANCE INVARIANCE (admin cross-checks)
--- =====================================================================
+
 SELECT pg_temp.expect_true('DASHBOARD: counts match the tables',
     (SELECT d.total_transactions = (SELECT COUNT(*) FROM "TRANSACTION")
         AND d.assessed_transactions = (SELECT COUNT(*) FROM risk_assessment)
@@ -728,9 +666,7 @@ SELECT pg_temp.expect_true('MONITORING ONLY: every account balance unchanged aft
     NOT EXISTS (SELECT 1 FROM account a JOIN balance_before b USING (account_id) WHERE a.balance <> b.balance)
     AND (SELECT COUNT(*) FROM account) = (SELECT COUNT(*) FROM balance_before));
 
--- =====================================================================
--- RESULTS
--- =====================================================================
+
 \echo '==== Engine test results ===='
 SELECT test_no, CASE WHEN passed THEN 'PASS' ELSE 'FAIL' END AS result, test_name, expected, observed
 FROM test_result ORDER BY test_no;

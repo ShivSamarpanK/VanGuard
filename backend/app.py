@@ -1,18 +1,4 @@
-"""VanGuard Flask application.
 
-Request flow (Section 2):  browser -> route below -> db.py ->
-approved PostgreSQL function/procedure -> tables.
-
-Rules followed here:
-  * Every business-data read or write calls an approved routine through
-    db.open_session(); there is no SQL in this file.
-  * Flask only checks the *shape* of input (required fields, numbers, dates).
-    All business rules and AML logic live in PL/pgSQL.
-  * GET routes render Jinja templates. POST routes use Post/Redirect/Get (303)
-    and report the outcome as a flash message. A POST that fails with a
-    400/404/409 renders its page again with the error and the user's input.
-  * Every POST must carry the session's CSRF token.
-"""
 
 import hmac
 import json
@@ -31,15 +17,14 @@ from .config import Config
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-PAGE_SIZE = 25          # rows per list page
-RECENT_LIMIT = 10       # rows in the dashboard "recent" lists
-PICKLIST_BATCH = 500    # largest page the read functions allow (used to fill <select> lists)
+PAGE_SIZE = 25
+RECENT_LIMIT = 10
+PICKLIST_BATCH = 500
 
-# Fixed value lists for <select> inputs. They mirror the CHECK constraints in
-# database/schema.sql and are a convenience only: the routines validate again.
+
 CHOICES = {
     "transaction_status": ["PENDING", "COMPLETED", "FAILED", "REVERSED"],
-    "transaction_type": ["TRANSFER", "PAYMENT"],      # the only types sp_process_transaction accepts
+    "transaction_type": ["TRANSFER", "PAYMENT"],
     "level": ["NORMAL", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
     "severity": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
     "alert_status": ["OPEN", "UNDER_REVIEW", "ESCALATED", "RESOLVED", "CLOSED"],
@@ -50,8 +35,7 @@ CHOICES = {
     "analyst_role": ["AML_ANALYST", "SENIOR_ANALYST", "SUPERVISOR"],
 }
 
-# Status changes the database allows (sp_update_alert_status / sp_update_case_status).
-# Only used to offer sensible options; the procedures enforce the same matrix.
+
 ALERT_NEXT = {
     "OPEN": ["UNDER_REVIEW", "ESCALATED", "CLOSED"],
     "UNDER_REVIEW": ["ESCALATED", "RESOLVED", "CLOSED"],
@@ -76,12 +60,7 @@ ERROR_TITLES = {
 
 
 class InputError(Exception):
-    """The request did not have the expected shape (HTTP 400)."""
-
-
-# ---------------------------------------------------------------------------
-# Input-shape helpers (no business rules here)
-# ---------------------------------------------------------------------------
+    pass
 def _raw(source, name):
     value = source.get(name)
     if value is None:
@@ -128,7 +107,7 @@ def decimal_field(source, name, required=False):
 
 
 def datetime_field(source, name):
-    """ISO 8601 date-time. Without an offset it is read in the database time zone."""
+
     value = _raw(source, name)
     if value is None:
         return None
@@ -148,7 +127,7 @@ def page_offset():
 
 
 def read_all(s, name, *args):
-    """Every row of a paginated read function, fetched in the largest allowed pages."""
+
     rows, offset = [], 0
     while True:
         batch = s.read(name, *args, PICKLIST_BATCH, offset)
@@ -158,9 +137,6 @@ def read_all(s, name, *args):
         offset += PICKLIST_BATCH
 
 
-# ---------------------------------------------------------------------------
-# CSRF (standard library only)
-# ---------------------------------------------------------------------------
 def csrf_token():
     if "_csrf_token" not in session:
         session["_csrf_token"] = secrets.token_urlsafe(32)
@@ -174,15 +150,12 @@ def check_csrf():
         abort(400, description="Missing or invalid CSRF token")
 
 
-# ---------------------------------------------------------------------------
-# Template filters (display formatting only)
-# ---------------------------------------------------------------------------
 def format_datetime(value):
     return value.strftime("%Y-%m-%d %H:%M") if value else ""
 
 
 def format_datetime_input(value):
-    """Value for <input type="datetime-local">."""
+
     return value.strftime("%Y-%m-%dT%H:%M") if value else ""
 
 
@@ -191,7 +164,7 @@ def format_money(value):
 
 
 def format_label(value):
-    """UNDER_REVIEW -> Under review."""
+
     return str(value).replace("_", " ").capitalize() if value else ""
 
 
@@ -199,9 +172,6 @@ def format_json(value):
     return json.dumps(value, indent=2, sort_keys=True, default=str)
 
 
-# ---------------------------------------------------------------------------
-# Application factory
-# ---------------------------------------------------------------------------
 def create_app(config=None):
     config = config or Config()
 
@@ -221,18 +191,18 @@ def create_app(config=None):
     conninfo = config.conninfo()
 
     def database():
-        """One connection + one transaction for this request."""
+
         return db.open_session(conninfo)
 
     @app.template_global()
     def page_url(number):
-        """The current list URL with its filters kept and a different page number."""
+
         args = request.args.to_dict()
         args["page"] = number
         return url_for(request.endpoint, **request.view_args, **args)
 
     def show(built, status=200, **extra):
-        """Render a page built by one of the *_page() builders below."""
+
         template, context = built
         context.update({"error": None, "failed_form": None, "form": {}})
         context.update(extra)
@@ -244,9 +214,7 @@ def create_app(config=None):
         return render_template("error.html", error=message, status=status,
                                title=ERROR_TITLES.get(status, "Error"), messages=[]), status
 
-    # ------------------------------------------------------------ page builders
-    # Each builder reads what one page needs through approved routines and
-    # returns (template, context), or None if the record does not exist.
+
     def dashboard_page():
         with database() as s:
             return "dashboard.html", {
@@ -282,7 +250,7 @@ def create_app(config=None):
         with database() as s:
             accounts = read_all(s, "fn_get_accounts", None)
             merchants = read_all(s, "fn_get_merchants")
-        # A fresh one-time reference per form: a double submit becomes a harmless replay.
+
         return "transaction_form.html", {"accounts": accounts, "merchants": merchants,
                                          "reference_code": secrets.token_hex(8)}
 
@@ -373,7 +341,7 @@ def create_app(config=None):
             items = s.read("fn_get_merchants", PAGE_SIZE, offset)
         return "merchants.html", {"items": items, "page": number, "page_size": PAGE_SIZE}
 
-    # POST endpoint -> (builder of the page that holds its form, record name for 404s)
+
     FORM_PAGES = {
         "submit_transaction": (transaction_form_page, None),
         "update_alert_status": (alert_page, "Alert"),
@@ -397,9 +365,9 @@ def create_app(config=None):
         if request.method == "POST":
             check_csrf()
 
-    # ---------------------------------------------------------------- errors
+
     def request_error(message, status):
-        """A failed form POST shows its page again with the error; anything else gets an error page."""
+
         target = FORM_PAGES.get(request.endpoint) if request.method == "POST" else None
         if target is None or status not in (400, 404, 409):
             return error_page(message, status)
@@ -429,12 +397,12 @@ def create_app(config=None):
         app.logger.exception("Unhandled error")
         return error_page("An unexpected error occurred.", 500)
 
-    # ------------------------------------------------------------- dashboard
+
     @app.get("/")
     def dashboard():
         return show(dashboard_page())
 
-    # ---------------------------------------------------------- transactions
+
     @app.get("/transactions")
     def transactions():
         return show(transactions_page())
@@ -480,7 +448,7 @@ def create_app(config=None):
             flash(f"Alert {result['p_alert_id']} was created.", "warning")
         return redirect(url_for("transaction_detail", transaction_id=tx_id), code=303)
 
-    # ---------------------------------------------------------------- alerts
+
     @app.get("/alerts")
     def alerts():
         return show(alerts_page())
@@ -521,7 +489,7 @@ def create_app(config=None):
             flash(f"Alert {alert_id} already has case {case_id}; no new case was created.", "info")
         return redirect(url_for("case_detail", case_id=case_id), code=303)
 
-    # ----------------------------------------------------------------- cases
+
     @app.get("/cases")
     def cases():
         return show(cases_page())
@@ -564,7 +532,7 @@ def create_app(config=None):
         flash(f"Case {case_id} status changed to {new_status}.", "success")
         return redirect(url_for("case_detail", case_id=case_id), code=303)
 
-    # ----------------------------------------------- master data (P3-T0)
+
     @app.get("/customers")
     def customers():
         return show(customers_page())

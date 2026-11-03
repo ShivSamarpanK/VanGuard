@@ -1,4 +1,4 @@
-/* VanGuard — one neutral palette, one accent, tables first. */
+
 
 :root {
     --bg: #f5f6f8;
@@ -13,7 +13,7 @@
     --accent-soft: #e9eff7;
     --focus: #23518c;
 
-    /* Status tints: used only where the level/severity matters. */
+
     --amber-bg: #fbf3dd;  --amber-text: #6f4d00;
     --orange-bg: #fce9e0; --orange-text: #933411;
     --red-bg: #f9e1e1;    --red-text: #9b1c1c;
@@ -69,7 +69,7 @@ p { margin: 0 0 0.75rem; }
 }
 .skip-link:focus { left: 1rem; }
 
-/* ------------------------------------------------------------------ header */
+
 .site-header {
     background: var(--surface);
     border-bottom: 1px solid var(--border);
@@ -112,7 +112,7 @@ p { margin: 0 0 0.75rem; }
 .nav a:hover { color: var(--text); background: var(--surface-muted); text-decoration: none; }
 .nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 
-/* -------------------------------------------------------------------- main */
+
 main {
     max-width: 1240px;
     margin: 0 auto;
@@ -151,7 +151,7 @@ main {
 aside .panel + .panel { margin-top: 1rem; }
 .panel h2 { margin-bottom: 0.75rem; }
 
-/* Detail pages: content column plus an actions column on wide screens. */
+
 .detail-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -170,7 +170,7 @@ aside .panel + .panel { margin-top: 1rem; }
     .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* --------------------------------------------------------- flash / errors */
+
 .messages { display: grid; gap: 0.5rem; margin-bottom: 1.25rem; }
 
 .message {
@@ -185,7 +185,7 @@ aside .panel + .panel { margin-top: 1rem; }
 .message.warning { border-left-color: var(--amber-text); background: var(--amber-bg); }
 .message.error { border-left-color: var(--red-text); background: var(--red-bg); color: var(--red-text); }
 
-/* ------------------------------------------------------------------ stats */
+
 .stats {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -207,7 +207,7 @@ a.stat:hover { border-color: var(--border-strong); text-decoration: none; }
 .stat-label { font-size: 0.82rem; color: var(--text-muted); }
 .stat-value { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 0.15rem; }
 
-/* ------------------------------------------------------------------ tables */
+
 .table-wrap {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -283,7 +283,7 @@ details.json pre {
     overflow-x: auto;
 }
 
-/* ------------------------------------------------------------------ badges */
+
 .badge {
     display: inline-block;
     padding: 0.1rem 0.5rem;
@@ -303,7 +303,7 @@ details.json pre {
 .badge.escalated { background: var(--amber-bg); color: var(--amber-text); border-color: transparent; }
 .badge.closed, .badge.resolved, .badge.inactive { background: var(--surface-muted); color: var(--text-muted); border-style: dashed; }
 
-/* ------------------------------------------------------------ definition lists */
+
 dl.facts {
     display: grid;
     grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
@@ -323,7 +323,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
     white-space: pre-line;
 }
 
-/* ------------------------------------------------------------------- forms */
+
 .form-grid { display: grid; gap: 0.85rem; }
 .form-grid.two { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 640px) { .form-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -377,7 +377,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus); out
 
 .form-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 
-/* Filter bar above list tables */
+
 .filters {
     display: flex;
     flex-wrap: wrap;
@@ -393,7 +393,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus); out
 .filters .field.wide { flex: 2 1 16rem; }
 .filters .form-actions { flex: 0 0 auto; }
 
-/* Collapsible "Add …" form on list pages */
+
 details.add-form {
     margin-bottom: 1rem;
     background: var(--surface);
@@ -413,7 +413,7 @@ details.add-form[open] > summary::before { content: "− "; }
 details.add-form[open] > summary { border-bottom: 1px solid var(--border); }
 details.add-form .panel-body { max-width: 760px; }
 
-/* ------------------------------------------------------------------ pager */
+
 .pager {
     display: flex;
     justify-content: space-between;
@@ -425,7 +425,7 @@ details.add-form .panel-body { max-width: 760px; }
 }
 .pager .links { display: flex; gap: 0.5rem; }
 
-/* ----------------------------------------------------------------- footer */
+
 .site-footer {
     max-width: 1240px;
     margin: 0 auto;

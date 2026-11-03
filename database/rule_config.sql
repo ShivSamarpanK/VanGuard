@@ -1,12 +1,4 @@
--- =====================================================================
--- VanGuard — database/rule_config.sql : approved RISK_RULE configuration
---
--- This is CONFIGURATION, not demo data (Section 20.4). Every value below
--- was approved by the project owner on 21 Oct 2026:
---   weights 35 / 25 / 20 / 20 (Section 3), and the rule spec recorded in
---   docs/development/IMPLEMENTATION_AUDIT.md entry P2-T0.
--- Idempotent: an existing rule with the same name is left unchanged.
--- =====================================================================
+
 
 BEGIN;
 

@@ -1,18 +1,4 @@
-"""VanGuard Flask integration tests (standard library unittest + Flask test client).
 
-!!! Uses a DISPOSABLE database only !!!
-setUpModule creates a fresh database named vanguard_test_flask_<random>,
-installs every database/*.sql file into it, and tearDownModule drops it.
-The application database (VanGuard) is never touched.
-
-The app under test connects as the real runtime role (vanguard_app), using
-the password from .env. An admin connection (postgres, via pgpass or
-VANGUARD_TEST_ADMIN_PASSWORD) is used ONLY by this harness to create/drop the
-disposable database and for checks the app role must not be able to do.
-
-Run from the repository root:
-    python -m unittest discover -s tests -v
-"""
 
 import os
 import re
@@ -30,9 +16,9 @@ from psycopg.rows import dict_row
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import backend.config as config_module  # noqa: E402
-import backend.db as db  # noqa: E402
-from backend.app import create_app  # noqa: E402
+import backend.config as config_module
+import backend.db as db
+from backend.app import create_app
 
 INSTALL_ORDER = ["schema", "views", "functions", "procedures", "master_data", "permissions", "rule_config"]
 TEST_DB = f"vanguard_test_flask_{secrets.token_hex(4)}"
@@ -51,17 +37,17 @@ def admin_connect(dbname):
 
 
 def admin_sql(query, params=None):
-    """Admin query on the DISPOSABLE test database (harness use only)."""
+
     with admin_connect(TEST_DB) as conn:
         cur = conn.execute(query, params)
         return cur.fetchall() if cur.description else None
 
 
 class TestConfig(config_module.Config):
-    """Same as Config, but pointing at the disposable database."""
+
 
     def __init__(self):
-        super().__init__()          # reads .env: runtime user, password, secret
+        super().__init__()
         self.DB_NAME = TEST_DB
 
 
@@ -79,7 +65,7 @@ def tearDownModule():
 
 
 class VanGuardFlow(unittest.TestCase):
-    """End-to-end flow through the HTTP routes, in order (tests share state)."""
+
 
     app = None
     client = None
@@ -90,7 +76,7 @@ class VanGuardFlow(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app(TestConfig())
         cls.client = cls.app.test_client()
-        # Pages are HTML; the tests inspect the data each template was given.
+
         template_rendered.connect(cls._record, cls.app)
 
     @classmethod
@@ -101,9 +87,9 @@ class VanGuardFlow(unittest.TestCase):
     def _record(cls, sender, template, context, **extra):
         cls.rendered.append(context)
 
-    # ------------------------------------------------------------ helpers
+
     def fetch(self, method, path, **kwargs):
-        """Send a request; attach the rendered template context as response.context."""
+
         VanGuardFlow.rendered.clear()
         response = getattr(self.client, method)(path, **kwargs)
         response.context = self.rendered[-1] if self.rendered else None
@@ -121,8 +107,8 @@ class VanGuardFlow(unittest.TestCase):
         return response.get_data(as_text=True)
 
     def token(self):
-        # Fetched once per session; fetching it with a GET before every POST
-        # would also consume the flash messages a test wants to inspect.
+
+
         if "csrf" not in self.ids:
             VanGuardFlow.ids["csrf"] = self.get("/customers")["csrf_token"]
         return self.ids["csrf"]
@@ -151,7 +137,7 @@ class VanGuardFlow(unittest.TestCase):
     def acc(self, n):
         return self.ids["accounts"][n]
 
-    # ------------------------------------------------------------ 01 empty state
+
     def test_01_empty_state_is_genuine(self):
         page = self.get("/")
         self.assertEqual(page["summary"], {
@@ -180,7 +166,7 @@ class VanGuardFlow(unittest.TestCase):
             html = self.get_html(path)
             for sentence in sentences:
                 self.assertIn(sentence, html, path)
-        # The six dashboard counters are the real zeros, not placeholders.
+
         self.assertEqual(re.findall(r'class="stat-value">(\d+)<', self.get_html("/")), ["0"] * 6)
 
     def test_02_not_found_and_method_errors_render_error_page(self):
@@ -221,12 +207,12 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIn("q is required", self.get("/transactions/search", status=400)["error"])
         self.assertIn("from", self.get("/transactions?from=notadate", status=400)["error"])
 
-    # ------------------------------------------------------------ 05 master data
+
     def test_05_master_data(self):
         r = self.post("/customers", {"full_name": "Test Customer A", "email": "a@test.invalid", "phone": "+91 1"})
         self.assertEqual(self.location(r), "/customers")
         self.post("/customers", {"full_name": "Test Customer B"})
-        # Check the flash now: a failed POST re-renders the page, which shows (and consumes) pending messages.
+
         self.assertIn("Customer", " ".join(m["text"] for m in self.get("/customers")["messages"]))
         self.assertIn("already exists", self.post("/customers", {"full_name": "Dup", "email": "a@test.invalid"},
                                                   status=409).context["error"])
@@ -272,7 +258,7 @@ class VanGuardFlow(unittest.TestCase):
         VanGuardFlow.ids["a1"] = analysts["one@test.invalid"]
         VanGuardFlow.ids["a2"] = analysts["two@test.invalid"]
         VanGuardFlow.ids["a3"] = analysts["three@test.invalid"]
-        # No routine deactivates analysts; the harness does it for the inactive-analyst tests.
+
         admin_sql("UPDATE analyst SET status = 'INACTIVE' WHERE analyst_id = %s", (self.ids["a3"],))
 
         r = self.post("/merchants", {"merchant_name": "Test Merchant", "merchant_category": "Retail"})
@@ -282,7 +268,7 @@ class VanGuardFlow(unittest.TestCase):
         VanGuardFlow.ids["balances"] = {row["account_id"]: row["balance"]
                                         for row in admin_sql("SELECT account_id, balance FROM account")}
 
-    # ------------------------------------------------------------ 06 HIGH alert via HTTP
+
     def test_06_high_risk_transaction_creates_alert(self):
         a = self.acc
         self.submit(a(1), a(2), "100", 0, "H-1")
@@ -346,7 +332,7 @@ class VanGuardFlow(unittest.TestCase):
         self.assertEqual((t["suspicion_level"], t["risk_score"], t["alert_id"]), ("LOW", Decimal("35.00"), None))
         self.assertEqual(len(self.get("/alerts")["items"]), 1)
 
-    # ------------------------------------------------------------ 11 alert history before case
+
     def test_11_alert_status_history_before_case(self):
         alert = self.ids["alert"]
         r = self.post(f"/alerts/{alert}/status", {"new_status": "UNDER_REVIEW", "analyst_id": self.ids["a1"],
@@ -370,7 +356,7 @@ class VanGuardFlow(unittest.TestCase):
                                              status=404).context["error"])
         self.assertEqual(len(self.get(f"/alerts/{alert}")["history"]), 1)
 
-    # ------------------------------------------------------------ 12 cases
+
     def test_12_investigation_case_workflow(self):
         alert, a1, a2, a3 = self.ids["alert"], self.ids["a1"], self.ids["a2"], self.ids["a3"]
         self.assertIn("not active", self.post(f"/alerts/{alert}/case", {"analyst_id": a3, "priority": "HIGH"},
@@ -408,16 +394,16 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIsNotNone(page["case"]["closed_at"])
         self.assertEqual([a["action_type"] for a in page["actions"]],
                          ["CASE_OPENED", "OTHER", "NOTE_ADDED", "ALERT_ESCALATED", "STATUS_CHANGED", "CASE_CLOSED"])
-        self.assertEqual(page["case"]["alert_status"], "ESCALATED")   # closing the case leaves the alert alone
+        self.assertEqual(page["case"]["alert_status"], "ESCALATED")
         self.assertIn("cannot change", self.post(f"{case_path}/status", {"new_status": "IN_PROGRESS", "analyst_id": a2},
                                                  status=409).context["error"])
         self.assertEqual(len(self.get(f"/cases?status=CLOSED&assigned_to={a2}")["items"]), 1)
 
-    # ------------------------------------------------------------ 13 reassessment
+
     def test_13_reassessment_keeps_id_and_increments_version(self):
         tx = self.ids["high_tx"]
         before = self.get(f"/transactions/{tx}")["transaction"]
-        # sp_assess_transaction is internal (not granted to the app); run it as admin.
+
         admin_sql("CALL sp_assess_transaction(%s, NULL, NULL, NULL, NULL, NULL, NULL)", (tx,))
         after = self.get(f"/transactions/{tx}")
         self.assertEqual(after["transaction"]["assessment_id"], before["assessment_id"])
@@ -426,7 +412,7 @@ class VanGuardFlow(unittest.TestCase):
         self.assertEqual(after["transaction"]["alert_count"], 1)
         self.assertEqual(self.get(f"/alerts/{self.ids['alert']}")["alert"]["alert_status"], "ESCALATED")
 
-    # ------------------------------------------------------------ 14 atomicity
+
     def test_14_failed_request_leaves_no_partial_data(self):
         a = self.acc
         self.submit(a(11), a(12), "100", 0, "X-1")
@@ -449,9 +435,9 @@ class VanGuardFlow(unittest.TestCase):
         r = self.submit(a(13), a(11), "100", 30, "X-7")
         self.assertIn("was created", " ".join(m["text"] for m in self.get(self.location(r))["messages"]))
 
-    # ------------------------------------------------------------ 14b CRITICAL alert via HTTP
+
     def test_14b_critical_risk_creates_critical_alert(self):
-        # circular (35) + rapid (25) + 4 new counterparties (20) = 80 CRITICAL
+
         a = self.acc
         self.submit(a(17), a(18), "100", 0, "K-1")
         self.submit(a(18), a(19), "100", 5, "K-2")
@@ -468,7 +454,7 @@ class VanGuardFlow(unittest.TestCase):
         self.assertEqual(len(self.get("/alerts?severity=CRITICAL")["items"]), 1)
         VanGuardFlow.ids["critical_alert"] = t["alert_id"]
 
-    # ------------------------------------------------------------ 15 lists
+
     def test_15_list_filters_search_and_paging(self):
         high = self.get("/transactions?level=HIGH")["items"]
         self.assertEqual({t["suspicion_level"] for t in high}, {"HIGH"})
@@ -477,11 +463,11 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIn("Invalid severity", self.get("/alerts?severity=NORMAL", status=400)["error"])
         self.assertEqual(len(self.get("/transactions/search?q=H-7")["items"]), 1)
         self.assertEqual(self.get("/transactions/search?q=%25")["items"], [])
-        # A numeric search matches the alert ID and also titles containing the digits.
+
         found = [a["alert_id"] for a in self.get(f"/alerts/search?q={self.ids['alert']}")["items"]]
         self.assertIn(self.ids["alert"], found)
         self.assertEqual([a["alert_id"] for a in self.get("/alerts/search?q=circular")["items"]].count(self.ids["alert"]), 1)
-        # Paging: add PENDING transactions until there are more than two pages.
+
         total = self.get("/")["summary"]["total_transactions"]
         for n in range(total, 55):
             self.submit(self.acc(15), self.acc(16), "1", 0, f"PG-{n}", status="PENDING")
@@ -493,20 +479,19 @@ class VanGuardFlow(unittest.TestCase):
         dist = {r["suspicion_level"]: r["assessment_count"] for r in self.get("/")["risk_distribution"]}
         self.assertEqual(sum(dist.values()), self.get("/")["summary"]["assessed_transactions"])
 
-    # ------------------------------------------------------------ 16 balances
+
     def test_16_account_balances_never_change(self):
         now = {row["account_id"]: row["balance"] for row in admin_sql("SELECT account_id, balance FROM account")}
         self.assertEqual(now, self.ids["balances"])
         self.assertTrue(all(b == Decimal("1000.00") for b in now.values()))
 
 
-    # ------------------------------------------------------------ 17+ frontend
     def test_17_pages_forms_and_links_map_to_routes(self):
-        # Open a case on the CRITICAL alert so a case page with its three forms exists.
+
         r = self.post(f"/alerts/{self.ids['critical_alert']}/case", {"analyst_id": self.ids["a1"], "priority": "CRITICAL"})
         open_case = self.location(r)
         caseless = [a["alert_id"] for a in self.get("/alerts")["items"] if a["case_id"] is None]
-        self.assertTrue(caseless)       # the X-7 alert from test_14 has no case
+        self.assertTrue(caseless)
         pages = ["/", "/transactions", "/transactions/new", f"/transactions/{self.ids['high_tx']}",
                  "/transactions/search?q=H-7", "/alerts", f"/alerts/{self.ids['alert']}",
                  f"/alerts/{self.ids['critical_alert']}", f"/alerts/{caseless[0]}", "/alerts/search?q=circular", "/cases",
@@ -527,15 +512,15 @@ class VanGuardFlow(unittest.TestCase):
                     self.assertIn(f'name="csrf_token" value="{self.ids["csrf"]}"', body, f"{path} {action}")
             for href in re.findall(r'href="(/[^"]*)"', html):
                 if not href.startswith("/static/"):
-                    adapter.match(href.split("?")[0], method="GET")      # raises if the link is broken
+                    adapter.match(href.split("?")[0], method="GET")
         self.assertEqual(posted_endpoints, {
             "submit_transaction", "update_alert_status", "create_case", "assign_analyst", "add_case_action",
             "update_case_status", "create_customer", "create_account", "create_analyst", "create_merchant"})
 
-        # Closed case: no state-changing forms. Open case: all three.
+
         self.assertNotIn('method="post"', self.get_html(f"/cases/{self.ids['case']}"))
         self.assertEqual(self.get_html(open_case).count('method="post"'), 3)
-        # Transaction form: only the supported types, a one-time reference, real accounts.
+
         form = self.get("/transactions/new")
         self.assertEqual(len(form["accounts"]), 20)
         self.assertRegex(form["reference_code"], r"^[0-9a-f]{16}$")
@@ -560,7 +545,7 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIn("keep me", html)
         self.assertEqual(r.context["alert"]["alert_id"], alert)
 
-        # A record that does not exist still gets a plain 404 page, not a form.
+
         r = self.post("/cases/999999/actions", {"analyst_id": self.ids["a1"], "action_type": "NOTE_ADDED",
                                                 "remarks": "x"}, status=404)
         self.assertIn("not found", r.context["error"])
@@ -578,7 +563,7 @@ class VanGuardFlow(unittest.TestCase):
 
 
 class RuntimeRoleAndCode(unittest.TestCase):
-    """Architecture checks: grants, allowlist and source code."""
+
 
     def runtime_connect(self):
         cfg = TestConfig()
@@ -608,16 +593,16 @@ class RuntimeRoleAndCode(unittest.TestCase):
             with self.assertRaises(ValueError):
                 session.read(name)
         with self.assertRaises(ValueError):
-            session.call("fn_get_dashboard_summary")           # a function is not a procedure
+            session.call("fn_get_dashboard_summary")
         with self.assertRaises(ValueError):
-            session.read("fn_get_transaction_details")          # wrong argument count
+            session.read("fn_get_transaction_details")
 
     def test_flask_code_contains_no_business_sql(self):
         sql_word = re.compile(r"\b(SELECT|INSERT|UPDATE|DELETE|FROM|INTO|JOIN|TRUNCATE|DROP|ALTER)\b")
         for name in ("backend/app.py", "backend/config.py"):
             source = (ROOT / name).read_text(encoding="utf-8")
             self.assertIsNone(sql_word.search(source), f"SQL keyword found in {name}")
-        # db.py may only build "SELECT * FROM public.<routine>(...)" and "CALL public.<routine>(...)".
+
         source = (ROOT / "backend/db.py").read_text(encoding="utf-8")
         code_lines = [line for line in source.splitlines() if not line.strip().startswith("#")]
         for line in code_lines:

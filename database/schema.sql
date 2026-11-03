@@ -1,30 +1,10 @@
--- =====================================================================
--- VanGuard — AML Transaction Investigation System
--- database/schema.sql : tables, constraints and indexes ONLY
---
--- Source of truth: docs/project/RDBMS_MASTER_PLAN.md Sections 5, 6, 7 and 20.
--- Approved application tables: 12 original core tables + ALERT_STATUS_HISTORY.
---
--- Rules for this file (Section 8, schema-only phase):
---   * No INSERT / UPDATE / DELETE / MERGE, no seed or demo data.
---   * No views, functions, procedures or triggers.
---   * No DROP / TRUNCATE / destructive replacement.
---   * Plain CREATE (no IF NOT EXISTS) inside one transaction, so that a
---     collision with an existing object fails loudly instead of silently
---     keeping a different definition. Inspect the target database first.
---
--- Identifier note: the plan writes table names unquoted (CUSTOMER, ACCOUNT,
--- ...), which PostgreSQL folds to lowercase. "TRANSACTION" is always quoted,
--- so its catalog name is upper-case TRANSACTION.
--- =====================================================================
+
 
 BEGIN;
 
 SET search_path = public;
 
--- ---------------------------------------------------------------------
--- 5.1 CUSTOMER
--- ---------------------------------------------------------------------
+
 CREATE TABLE CUSTOMER (
     customer_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     full_name    VARCHAR(150) NOT NULL,
@@ -36,10 +16,7 @@ CREATE TABLE CUSTOMER (
     CONSTRAINT ck_customer_status CHECK (status IN ('ACTIVE', 'INACTIVE', 'BLOCKED'))
 );
 
--- ---------------------------------------------------------------------
--- 5.2 ACCOUNT  (CUSTOMER 1:N ACCOUNT)
--- balance is never changed by transaction monitoring (Section 20.3.2).
--- ---------------------------------------------------------------------
+
 CREATE TABLE ACCOUNT (
     account_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     customer_id     BIGINT        NOT NULL,
@@ -57,9 +34,7 @@ CREATE TABLE ACCOUNT (
     CONSTRAINT ck_account_status CHECK (status IN ('ACTIVE', 'INACTIVE', 'FROZEN', 'CLOSED'))
 );
 
--- ---------------------------------------------------------------------
--- 5.3 MERCHANT
--- ---------------------------------------------------------------------
+
 CREATE TABLE MERCHANT (
     merchant_id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     merchant_name      VARCHAR(150) NOT NULL,
@@ -69,12 +44,7 @@ CREATE TABLE MERCHANT (
     CONSTRAINT ck_merchant_status CHECK (status IN ('ACTIVE', 'INACTIVE', 'BLOCKED'))
 );
 
--- ---------------------------------------------------------------------
--- 5.4 "TRANSACTION"  (ACCOUNT 1:N as sender, ACCOUNT 1:N as receiver,
---                     MERCHANT 1:N)
--- All five transaction_type values are preserved. How DEPOSIT/WITHDRAWAL
--- are processed is UNDECIDED (Section 20.3.1); no convention is assumed here.
--- ---------------------------------------------------------------------
+
 CREATE TABLE "TRANSACTION" (
     transaction_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     sender_account_id    BIGINT        NOT NULL,
@@ -103,11 +73,7 @@ CREATE TABLE "TRANSACTION" (
         CHECK (sender_account_id <> receiver_account_id)
 );
 
--- ---------------------------------------------------------------------
--- 5.5 RISK_RULE
--- No rule rows are inserted here: weights/thresholds need owner approval
--- (Section 20.4).
--- ---------------------------------------------------------------------
+
 CREATE TABLE RISK_RULE (
     rule_id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     rule_name              VARCHAR(100)  NOT NULL,
@@ -129,13 +95,7 @@ CREATE TABLE RISK_RULE (
     CONSTRAINT ck_risk_rule_min_history CHECK (minimum_history_count >= 0)
 );
 
--- ---------------------------------------------------------------------
--- 5.6 RISK_ASSESSMENT  ("TRANSACTION" 1:1 current assessment)
--- UNIQUE(transaction_id): one current assessment per transaction; a
--- reassessment updates this row and increments assessment_version.
--- UNIQUE(assessment_id, transaction_id) exists only as the target of the
--- AML_ALERT composite FK (Section 5.8 consistency requirement).
--- ---------------------------------------------------------------------
+
 CREATE TABLE RISK_ASSESSMENT (
     assessment_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     transaction_id      BIGINT       NOT NULL,
@@ -158,11 +118,7 @@ CREATE TABLE RISK_ASSESSMENT (
     CONSTRAINT ck_risk_assessment_version CHECK (assessment_version > 0)
 );
 
--- ---------------------------------------------------------------------
--- 5.7 RISK_SIGNAL  (RISK_ASSESSMENT 1:N, RISK_RULE 1:N)
--- UNIQUE(assessment_id, rule_id): one signal per rule per assessment
--- (Section 11 "Assessment consistency" and Prompt 2 Task 2).
--- ---------------------------------------------------------------------
+
 CREATE TABLE RISK_SIGNAL (
     signal_id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     assessment_id       BIGINT       NOT NULL,
@@ -180,10 +136,7 @@ CREATE TABLE RISK_SIGNAL (
     CONSTRAINT ck_risk_signal_contribution CHECK (score_contribution BETWEEN 0 AND 100)
 );
 
--- ---------------------------------------------------------------------
--- 5.10 ANALYST  (created before EVIDENCE because EVIDENCE references it)
--- Application records only; no passwords stored.
--- ---------------------------------------------------------------------
+
 CREATE TABLE ANALYST (
     analyst_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     full_name   VARCHAR(150) NOT NULL,
@@ -197,12 +150,7 @@ CREATE TABLE ANALYST (
     CONSTRAINT ck_analyst_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
 );
 
--- ---------------------------------------------------------------------
--- 5.8 AML_ALERT  ("TRANSACTION" 1:N, RISK_ASSESSMENT 1:N)
--- Composite FK guarantees the alert's assessment belongs to the same
--- transaction. UNIQUE(assessment_id, alert_type) is the approved
--- duplicate-alert policy (user decision, 21 Oct 2026).
--- ---------------------------------------------------------------------
+
 CREATE TABLE AML_ALERT (
     alert_id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     transaction_id  BIGINT       NOT NULL,
@@ -230,9 +178,7 @@ CREATE TABLE AML_ALERT (
         CHECK (resolved_at IS NULL OR resolved_at >= created_at)
 );
 
--- ---------------------------------------------------------------------
--- 5.9 EVIDENCE  (AML_ALERT 1:N, "TRANSACTION" 1:N, ANALYST 1:N)
--- ---------------------------------------------------------------------
+
 CREATE TABLE EVIDENCE (
     evidence_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     alert_id               BIGINT      NOT NULL,
@@ -253,9 +199,7 @@ CREATE TABLE EVIDENCE (
                                  'ACCOUNT_RELATIONSHIP', 'ANALYST_NOTE', 'OTHER'))
 );
 
--- ---------------------------------------------------------------------
--- 5.11 INVESTIGATION_CASE  (AML_ALERT 1:0..1, ANALYST 1:N)
--- ---------------------------------------------------------------------
+
 CREATE TABLE INVESTIGATION_CASE (
     case_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     alert_id      BIGINT      NOT NULL,
@@ -280,10 +224,7 @@ CREATE TABLE INVESTIGATION_CASE (
         CHECK (closed_at IS NULL OR closed_at >= opened_at)
 );
 
--- ---------------------------------------------------------------------
--- 5.12 INVESTIGATION_ACTION  (INVESTIGATION_CASE 1:N, ANALYST 1:N)
--- Append-only history (enforced by routines/permissions in later phases).
--- ---------------------------------------------------------------------
+
 CREATE TABLE INVESTIGATION_ACTION (
     action_id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     case_id          BIGINT      NOT NULL,
@@ -302,16 +243,7 @@ CREATE TABLE INVESTIGATION_ACTION (
                                'ALERT_ESCALATED', 'STATUS_CHANGED', 'CASE_CLOSED', 'OTHER'))
 );
 
--- ---------------------------------------------------------------------
--- 13th approved table: ALERT_STATUS_HISTORY  (AML_ALERT 1:N, ANALYST 1:N)
--- Section 20.3.5 + user decisions (21 Oct 2026):
---   * Records real transitions only; alert creation (initial OPEN) is NOT
---     logged, so old_status is NOT NULL.
---   * No-op rows are rejected: old_status <> new_status.
---   * Does not reference INVESTIGATION_CASE, so it works before a case exists.
---   * reason is optional.
---   * Append-only at the application level (no update/delete routine).
--- ---------------------------------------------------------------------
+
 CREATE TABLE ALERT_STATUS_HISTORY (
     history_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     alert_id    BIGINT      NOT NULL,
@@ -331,14 +263,7 @@ CREATE TABLE ALERT_STATUS_HISTORY (
     CONSTRAINT ck_alert_status_history_real_change CHECK (old_status <> new_status)
 );
 
--- =====================================================================
--- Section 7 indexes
--- PK/UNIQUE constraints already create indexes. Two Section 7 entries are
--- intentionally NOT created because an existing UNIQUE index already has
--- the same leading column:
---   RISK_SIGNAL(assessment_id) -> covered by uq_risk_signal_assessment_rule
---   AML_ALERT(assessment_id)   -> covered by uq_aml_alert_assessment_type
--- =====================================================================
+
 CREATE INDEX ix_account_customer_id
     ON ACCOUNT (customer_id);
 
@@ -378,7 +303,7 @@ CREATE INDEX ix_investigation_case_assigned_to
 CREATE INDEX ix_investigation_action_case_time
     ON INVESTIGATION_ACTION (case_id, action_time);
 
--- Approved alert-history lookup: chronological history of one alert.
+
 CREATE INDEX ix_alert_status_history_alert_time
     ON ALERT_STATUS_HISTORY (alert_id, changed_at);
 

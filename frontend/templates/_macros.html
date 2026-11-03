@@ -1,4 +1,4 @@
-{# Shared building blocks. Display only: no data is created here. #}
+
 
 {% macro badge(value) -%}
     {%- if value -%}
@@ -30,12 +30,12 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {%- endmacro %}
 
-{# Empty-state row spanning the whole table. #}
+
 {% macro empty_row(colspan, text) -%}
     <tr><td class="empty" colspan="{{ colspan }}">{{ text }}</td></tr>
 {%- endmacro %}
 
-{# "Previous / Next": Next only when a full page came back. #}
+
 {% macro pager(page, page_size, count) -%}
     {%- if page > 1 or count == page_size %}
         <nav class="pager" aria-label="Pagination">
