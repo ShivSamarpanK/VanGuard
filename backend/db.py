@@ -50,12 +50,31 @@ ROUTINES = {
     "sp_create_merchant":           (PROCEDURE, 2, 1),
 }
 
+ROUTINE_INPUT_TYPES = {
+    "sp_process_transaction": ("BIGINT", "BIGINT", "BIGINT", "NUMERIC", "TEXT", "TEXT", "TIMESTAMPTZ", "TEXT", "TEXT"),
+    "sp_update_alert_status": ("BIGINT", "TEXT", "BIGINT", "TEXT"),
+    "sp_create_investigation_case": ("BIGINT", "BIGINT", "TEXT", "TEXT"),
+    "sp_assign_analyst": ("BIGINT", "BIGINT", "BIGINT", "TEXT"),
+    "sp_add_investigation_action": ("BIGINT", "BIGINT", "TEXT", "TEXT"),
+    "sp_update_case_status": ("BIGINT", "TEXT", "BIGINT", "TEXT"),
+    "sp_create_customer": ("TEXT", "TEXT", "TEXT"),
+    "sp_create_account": ("BIGINT", "TEXT", "TEXT", "TEXT", "NUMERIC"),
+    "sp_create_analyst": ("TEXT", "TEXT", "TEXT", "TEXT"),
+    "sp_create_merchant": ("TEXT", "TEXT"),
+}
+
 
 def _build_sql(name, kind, in_count, out_count):
 
     if not re.fullmatch(r"(fn|sp)_[a-z_]+", name):
         raise ValueError(f"Unsafe routine name in allowlist: {name!r}")
-    placeholders = ["%s"] * in_count
+    input_types = ROUTINE_INPUT_TYPES.get(name, ())
+    if input_types and len(input_types) != in_count:
+        raise ValueError(f"Routine {name!r} input type count does not match its allowlist entry")
+    placeholders = [
+        f"%s::{input_types[index]}" if input_types else "%s"
+        for index in range(in_count)
+    ]
     if kind == FUNCTION:
         return f"SELECT * FROM public.{name}({', '.join(placeholders)})"
 

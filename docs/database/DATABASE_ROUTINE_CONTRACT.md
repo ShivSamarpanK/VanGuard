@@ -95,7 +95,7 @@ There is no routine to update or deactivate master data (not approved).
 
 Example (Psycopg 3):
 ```python
-cur.execute("CALL public.sp_process_transaction(%s,%s,%s,%s,%s,%s,%s,%s,%s, NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
+cur.execute("CALL public.sp_process_transaction(%s::BIGINT,%s::BIGINT,%s::BIGINT,%s::NUMERIC,%s::TEXT,%s::TEXT,%s::TIMESTAMPTZ,%s::TEXT,%s::TEXT, NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
             (sender, receiver, merchant, amount, currency, tx_type, tx_time, status, reference))
 (transaction_id, replayed, assessment_id, risk_score, level, alert_id, alert_created) = cur.fetchone()
 ```
