@@ -117,9 +117,10 @@ Execute the SQL scripts in the required dependency order:
 2. `views.sql`
 3. `functions.sql`
 4. `procedures.sql`
-5. `master_data.sql`
-6. `permissions.sql`
-7. `rule_config.sql`
+5. `triggers.sql`
+6. `master_data.sql`
+7. `permissions.sql`
+8. `rule_config.sql`
 
 ### Configure environment
 

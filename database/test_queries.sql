@@ -450,13 +450,14 @@ UNION ALL SELECT 'vw_case_overview', COUNT(*) FROM vw_case_overview;
 SELECT * FROM vw_risk_distribution ORDER BY level_order;
 
 
-\echo 'V10 routine inventory diff + user triggers (expect 0 rows)'
+\echo 'V10 routine inventory diff + permanent trigger inventory'
 WITH expected(kind, name) AS (
     VALUES
 
     ('f','fn_check_limit'), ('f','fn_check_offset'), ('f','fn_check_search'), ('f','fn_classify_risk_level'),
     ('f','fn_evaluate_rule'), ('f','fn_rule_amount_history'), ('f','fn_rule_circular'),
     ('f','fn_rule_rapid'), ('f','fn_rule_relationships'),
+    ('f','fn_record_alert_status_history'), ('f','fn_reject_investigation_action_change'),
 
     ('f','fn_get_alert_details'), ('f','fn_get_alert_evidence'), ('f','fn_get_alert_status_history'),
     ('f','fn_get_alerts'), ('f','fn_get_analysts'), ('f','fn_get_case_action_history'),
@@ -481,7 +482,20 @@ actual AS (
 UNION ALL
 (SELECT 'unexpected', * FROM actual EXCEPT SELECT 'unexpected', * FROM expected)
 UNION ALL
-SELECT 'trigger', 't', t.tgname::text
+SELECT 'unexpected_trigger', 't', t.tgname::text
 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public' AND NOT t.tgisinternal;
+WHERE n.nspname = 'public' AND NOT t.tgisinternal
+  AND t.tgname NOT IN ('trg_alert_status_history', 'trg_investigation_action_immutable')
+UNION ALL
+SELECT 'missing_trigger', 't', expected_trigger.name
+FROM (VALUES ('trg_alert_status_history'), ('trg_investigation_action_immutable')) AS expected_trigger(name)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM pg_trigger t
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND NOT t.tgisinternal
+      AND t.tgname = expected_trigger.name
+);

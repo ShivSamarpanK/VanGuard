@@ -20,7 +20,7 @@ import backend.config as config_module
 import backend.db as db
 from backend.app import create_app
 
-INSTALL_ORDER = ["schema", "views", "functions", "procedures", "master_data", "permissions", "rule_config"]
+INSTALL_ORDER = ["schema", "views", "functions", "procedures", "triggers", "master_data", "permissions", "rule_config"]
 TEST_DB = f"vanguard_test_flask_{secrets.token_hex(4)}"
 ADMIN = {
     "host": os.environ.get("VANGUARD_DB_HOST", "localhost"),
@@ -348,6 +348,12 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIn("nothing changed", " ".join(m["text"] for m in page["messages"]))
         self.assertEqual(len(page["history"]), 1)
 
+        admin_sql(
+            "UPDATE aml_alert SET alert_status = alert_status, updated_at = CURRENT_TIMESTAMP WHERE alert_id = %s",
+            (alert,),
+        )
+        self.assertEqual(len(self.get(f"/alerts/{alert}")["history"]), 1)
+
         self.assertIn("cannot change", self.post(f"/alerts/{alert}/status", {"new_status": "OPEN"},
                                                  status=409).context["error"])
         self.assertIn("Invalid alert status", self.post(f"/alerts/{alert}/status", {"new_status": "DONE"},
@@ -398,6 +404,26 @@ class VanGuardFlow(unittest.TestCase):
         self.assertIn("cannot change", self.post(f"{case_path}/status", {"new_status": "IN_PROGRESS", "analyst_id": a2},
                                                  status=409).context["error"])
         self.assertEqual(len(self.get(f"/cases?status=CLOSED&assigned_to={a2}")["items"]), 1)
+
+        action_id = admin_sql(
+            "SELECT action_id FROM investigation_action WHERE case_id = %s ORDER BY action_id LIMIT 1",
+            (case_id,),
+        )[0]["action_id"]
+        original_action = admin_sql(
+            "SELECT action_type, remarks FROM investigation_action WHERE action_id = %s",
+            (action_id,),
+        )[0]
+        with self.assertRaises(psycopg.Error):
+            admin_sql("UPDATE investigation_action SET remarks = 'tampered' WHERE action_id = %s", (action_id,))
+        with self.assertRaises(psycopg.Error):
+            admin_sql("DELETE FROM investigation_action WHERE action_id = %s", (action_id,))
+        self.assertEqual(
+            admin_sql(
+                "SELECT action_type, remarks FROM investigation_action WHERE action_id = %s",
+                (action_id,),
+            )[0],
+            original_action,
+        )
 
 
     def test_13_reassessment_keeps_id_and_increments_version(self):

@@ -12,7 +12,7 @@ Create the case-sensitive `VanGuard` database, then install the SQL files in dep
 
 ```sh
 createdb -U postgres VanGuard
-for f in schema views functions procedures master_data permissions rule_config; do
+for f in schema views functions procedures triggers master_data permissions rule_config; do
   psql -U postgres -d VanGuard -v ON_ERROR_STOP=1 -f database/$f.sql
 done
 ```

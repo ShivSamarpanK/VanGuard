@@ -11,7 +11,7 @@ _Last updated: 2026-10-22. Master Prompt 4 (frontend) complete and verified. Not
 - Git: local `main`, identity `ShivSamarpanK`. **No remote, nothing pushed.**
 
 ## Install order
-`schema` → `views` → `functions` → `procedures` → `master_data` → `permissions` → `rule_config` (all `database/*.sql`, `psql -v ON_ERROR_STOP=1`).
+`schema` → `views` → `functions` → `procedures` → `triggers` → `master_data` → `permissions` → `rule_config` (all `database/*.sql`, `psql -v ON_ERROR_STOP=1`).
 
 ## Task matrix
 

@@ -5,7 +5,7 @@ BEGIN;
 SET search_path = public;
 
 
-CREATE PROCEDURE public.sp_generate_aml_alert(
+CREATE OR REPLACE PROCEDURE public.sp_generate_aml_alert(
     IN  p_transaction_id BIGINT,
     IN  p_assessment_id  BIGINT,
     OUT p_alert_id       BIGINT,
@@ -126,7 +126,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_assess_transaction(
+CREATE OR REPLACE PROCEDURE public.sp_assess_transaction(
     IN  p_transaction_id     BIGINT,
     OUT p_assessment_id      BIGINT,
     OUT p_assessment_version INTEGER,
@@ -269,7 +269,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_process_transaction(
+CREATE OR REPLACE PROCEDURE public.sp_process_transaction(
     IN  p_sender_account_id   BIGINT,
     IN  p_receiver_account_id BIGINT,
     IN  p_merchant_id         BIGINT,
@@ -403,7 +403,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_update_alert_status(
+CREATE OR REPLACE PROCEDURE public.sp_update_alert_status(
     IN  p_alert_id   BIGINT,
     IN  p_new_status TEXT,
     IN  p_analyst_id BIGINT,
@@ -445,6 +445,9 @@ BEGIN
         RETURN;
     END IF;
 
+    PERFORM set_config('vanguard.alert_changed_by', COALESCE(p_analyst_id::TEXT, ''), true);
+    PERFORM set_config('vanguard.alert_change_reason', COALESCE(NULLIF(btrim(p_remarks), ''), ''), true);
+    PERFORM set_config('vanguard.alert_history_id', '', true);
 
     v_allowed := CASE v_old
         WHEN 'OPEN'         THEN p_new_status IN ('UNDER_REVIEW', 'ESCALATED', 'CLOSED')
@@ -468,9 +471,7 @@ BEGIN
                        END
     WHERE al.alert_id = p_alert_id;
 
-    INSERT INTO public.alert_status_history (alert_id, old_status, new_status, changed_by, reason)
-    VALUES (p_alert_id, v_old, p_new_status, p_analyst_id, NULLIF(btrim(p_remarks), ''))
-    RETURNING history_id INTO p_history_id;
+    p_history_id := NULLIF(current_setting('vanguard.alert_history_id', true), '')::BIGINT;
 
 
     SELECT c.case_id INTO v_case_id FROM public.investigation_case c WHERE c.alert_id = p_alert_id;
@@ -490,7 +491,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_create_investigation_case(
+CREATE OR REPLACE PROCEDURE public.sp_create_investigation_case(
     IN  p_alert_id   BIGINT,
     IN  p_analyst_id BIGINT,
     IN  p_priority   TEXT,
@@ -545,7 +546,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_assign_analyst(
+CREATE OR REPLACE PROCEDURE public.sp_assign_analyst(
     IN  p_case_id      BIGINT,
     IN  p_analyst_id   BIGINT,
     IN  p_performed_by BIGINT,
@@ -609,7 +610,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_add_investigation_action(
+CREATE OR REPLACE PROCEDURE public.sp_add_investigation_action(
     IN  p_case_id     BIGINT,
     IN  p_analyst_id  BIGINT,
     IN  p_action_type TEXT,
@@ -645,7 +646,7 @@ END
 $$;
 
 
-CREATE PROCEDURE public.sp_update_case_status(
+CREATE OR REPLACE PROCEDURE public.sp_update_case_status(
     IN  p_case_id    BIGINT,
     IN  p_new_status TEXT,
     IN  p_analyst_id BIGINT,
