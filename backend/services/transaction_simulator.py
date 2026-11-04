@@ -15,6 +15,11 @@ log = logging.getLogger(__name__)
 ADVISORY_LOCK_KEY = 718239451
 MIN_INTERVAL_SECONDS = 60
 MAX_INTERVAL_SECONDS = 90
+ROUND_ROBIN_CYCLE = (
+    "HIGH_SETUP", "HIGH_SETUP", "HIGH_SETUP", "HIGH_SETUP", "HIGH",
+    "CRITICAL_SETUP", "CRITICAL_SETUP", "CRITICAL_SETUP", "CRITICAL_SETUP", "CRITICAL",
+)
+SUSPICIOUS_SCENARIO_CYCLE = ROUND_ROBIN_CYCLE
 
 
 @dataclass
@@ -37,8 +42,7 @@ class TransactionSimulator:
         self._stop = threading.Event()
         self._thread = None
         self.status = SimulationStatus()
-        self._scenario = None
-        self._scenario_step = 0
+        self._cycle_index = 0
         self._accounts = []
 
     def start(self):
@@ -114,21 +118,24 @@ class TransactionSimulator:
         )
 
     def _next_payload(self):
-        if self._scenario is None and self._mode == "MIXED":
-            if random.random() < 0.35:
-                self._scenario = random.choice(("HIGH", "CRITICAL"))
-                self._scenario_step = 0
-        elif self._mode == "SUSPICIOUS" and self._scenario is None:
-            self._scenario = random.choice(("HIGH", "CRITICAL"))
-            self._scenario_step = 0
+        if self._mode == "NORMAL":
+            scenario = "NORMAL"
+        elif self._mode == "SUSPICIOUS":
+            scenario = SUSPICIOUS_SCENARIO_CYCLE[
+                self._cycle_index % len(SUSPICIOUS_SCENARIO_CYCLE)
+            ]
+        else:
+            scenario = ROUND_ROBIN_CYCLE[self._cycle_index % len(ROUND_ROBIN_CYCLE)]
+        self._cycle_index += 1
 
-        if self._scenario is not None:
-            payload = self._scenario_payload(self._scenario, self._scenario_step)
-            self._scenario_step += 1
-            if self._scenario_step >= len(self._scenario_steps(self._scenario)):
-                self._scenario = None
-                self._scenario_step = 0
-            return payload
+        if scenario == "HIGH":
+            return self._high_payload()
+        if scenario == "CRITICAL":
+            return self._critical_payload()
+        if scenario == "HIGH_SETUP":
+            return self._high_setup_payload()
+        if scenario == "CRITICAL_SETUP":
+            return self._critical_setup_payload()
         return self._normal_payload()
 
     def _normal_payload(self):
@@ -136,22 +143,23 @@ class TransactionSimulator:
         amount = round(random.uniform(100, 5000), 2)
         return self._payload(sender["account_id"], receiver["account_id"], amount, "TRANSFER")
 
-    def _scenario_steps(self, scenario):
-        if scenario == "HIGH":
-            return [
-                (201, 202, 1000), (201, 202, 1100), (201, 202, 1200),
-                (201, 202, 1300), (202, 203, 700), (203, 201, 800),
-                (201, 202, 1500),
-            ]
-        return [
-            (207, 201, 100), (207, 202, 200), (207, 203, 300),
-            (207, 204, 400), (207, 205, 500), (206, 208, 600),
-            (208, 207, 700), (207, 206, 10000),
-        ]
+    def _high_payload(self):
+        # Seeded history supplies the circular legs; the repeated sender
+        # activity makes this transaction score HIGH.
+        return self._payload(201, 202, 1500, "TRANSFER")
 
-    def _scenario_payload(self, scenario, step):
-        sender, receiver, amount = self._scenario_steps(scenario)[step]
-        return self._payload(sender, receiver, amount, "TRANSFER")
+    def _high_setup_payload(self):
+        receivers = (201, 202, 203, 204)
+        receiver = receivers[(self._cycle_index - 1) % len(receivers)]
+        return self._payload(209, receiver, random.choice((100, 110, 120, 130)), "TRANSFER")
+
+    def _critical_setup_payload(self):
+        return self._payload(207, 201, random.choice((100, 200, 300, 400)), "TRANSFER")
+
+    def _critical_payload(self):
+        # The four setup rows establish rapid movement and new counterparties;
+        # seeded history supplies the amount and circular-flow evidence.
+        return self._payload(207, 206, 10000, "TRANSFER")
 
     def _payload(self, sender, receiver, amount, transaction_type):
         reference = f"SIM-{uuid4().hex.upper()}"

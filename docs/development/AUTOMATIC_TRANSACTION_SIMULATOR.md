@@ -12,12 +12,16 @@ classification, and alert generation.
 
 ## Scenarios
 
-The default `MIXED` mode generates normal transfers and predefined suspicious
-sequences. Suspicious sequences are constructed from the configured AML rules:
+The default `MIXED` mode runs a deterministic ten-transaction round-robin
+cycle: four HIGH setup transfers, one HIGH transaction, four CRITICAL setup
+transfers, and one CRITICAL transaction. This guarantees that one in every
+five generated transactions is HIGH or CRITICAL.
 
-- HIGH sequence: circular movement plus five rapid outgoing transactions.
-- CRITICAL sequence: circular movement, rapid movement, amount anomaly, and
-  unusual new counterparties.
+The setup transfers establish the rapid-movement and amount-history evidence
+required by the database rules; they may be assessed at lower levels, but each
+fifth transaction is assessed at its target level. `SUSPICIOUS` mode uses the
+same five-transaction cadence with HIGH and CRITICAL targets, while `NORMAL`
+mode generates only ordinary transfers.
 
 Each generated transaction has a unique `SIM-` reference code and uses existing
 account IDs. The simulator does not modify customer or account master data.
